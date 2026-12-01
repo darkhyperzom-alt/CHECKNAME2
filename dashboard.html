@@ -85,6 +85,12 @@
   #checkin-lock-btn.unlocked { border-color:rgba(229,115,115,.4); color:#ff9d9d; background:rgba(229,115,115,.1); }
   #checkin-lock-btn.unlocked:hover { background:rgba(229,115,115,.18); }
   .updated { font-size:11px; color:var(--muted2); margin-left:auto; }
+  .sync-info { font-size:11px; color:var(--muted2); white-space:nowrap; }
+  .search-box { display:flex; align-items:center; gap:7px; padding:7px 13px; border:1px solid var(--border); background:var(--panel3); border-radius:999px; color:var(--muted); font-size:12px; }
+  .search-box i { font-size:13px; flex-shrink:0; }
+  .search-box input { background:none; border:none; outline:none; color:var(--text); font-family:inherit; font-size:12px; width:110px; }
+  .search-box input::placeholder { color:var(--muted2); }
+  .search-box:focus-within { border-color:rgba(139,123,247,.45); }
 
   /* ล็อกไม่ให้กดเช็คชื่อพลาด — ต้องกดปลดล็อกก่อนปุ่ม + ถึงจะกดติด (กันเผลอกดตอนแค่ดูจอ) */
   body.checkin-locked .ci-btn { opacity:0.35; cursor:not-allowed; }
@@ -128,6 +134,9 @@
 
   .alert-box { background:linear-gradient(180deg, rgba(229,115,115,.10), rgba(21,21,26,.3) 45%), var(--panel); border:1px solid rgba(229,115,115,.35); border-radius:var(--radius); overflow:hidden; margin-bottom:14px; animation:pulseRed 2.5s ease infinite; }
   .alert-head { background:rgba(229,115,115,.12); color:#ff9d9d; font-size:12px; font-weight:700; padding:9px 16px; display:flex; align-items:center; gap:6px; }
+  .reset-btn { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:700; color:var(--muted); background:var(--panel3); border:1px solid var(--border); padding:6px 11px; border-radius:999px; cursor:pointer; font-family:inherit; white-space:nowrap; transition:all 0.15s ease; }
+  .reset-btn:hover { color:#7bdb9c; border-color:rgba(76,175,110,.4); background:rgba(76,175,110,.1); }
+  body.checkin-locked .reset-btn { opacity:0.35; }
 
   .table-wrap {
     background: var(--panel);
@@ -192,9 +201,14 @@
     </div>
     <div class="header-right">
       <span class="viewers" id="viewers-badge" style="display:none" title="จำนวนคนที่เปิดหน้านี้อยู่ตอนนี้ (เปิดหลายแท็บในเบราว์เซอร์เดียวกันนับเป็น 1 คน)"><i class="ti ti-eye" aria-hidden="true"></i> กำลังชมอยู่ <b id="viewers-count">0</b> คน</span>
+      <div class="search-box">
+        <i class="ti ti-search" aria-hidden="true"></i>
+        <input type="text" id="search-input" placeholder="ค้นชื่อ..." autocomplete="off">
+      </div>
       <div class="shift-seg" id="category-seg"></div>
       <button class="edit-link" id="checkin-lock-btn" onclick="toggleCheckinLock()"></button>
       <a href="/shift-calendar" class="edit-link"><i class="ti ti-calendar" aria-hidden="true"></i> ตารางกะ</a>
+      <span class="sync-info" id="jed89-sync" title="เวลาที่ดึงตารางกะจาก ops.jed89.com สำเร็จล่าสุด"></span>
       <span class="updated" id="updated"></span>
     </div>
   </div>
@@ -232,7 +246,7 @@
 const OVERTIME_LIMITS={"ปวดหนัก":20*60,"ปวดน้อย":6*60,"กินข้าว":30*60};
 const overtimeAlerted=new Set(), warningAlerted=new Set();
 let selectedCategory="ทั้งหมด", latestData=null, dataReceivedAt=0, eventSource=null;
-let lastSig=null, lastRenderAt=0;
+let lastSig=null, lastRenderAt=0, searchQuery="";
 
 // ล็อกไว้เป็นค่าเริ่มต้นเสมอทุกครั้งที่เปิด/รีเฟรชหน้า กันเผลอกดปุ่ม + ตอนแค่ดูจอเฉยๆ
 let checkinUnlocked=false;
@@ -249,6 +263,12 @@ function toggleCheckinLock(){
   renderCheckinLockUI();
 }
 renderCheckinLockUI();
+
+// ค้นชื่อ — กรองฝั่งจอเท่านั้น ไม่ยิง request ใหม่ (ข้อมูลทุกคนมากับ payload เดียวกันอยู่แล้ว)
+document.getElementById("search-input").addEventListener("input",(e)=>{
+  searchQuery=e.target.value.trim().toLowerCase();
+  if(latestData) renderToDOM(latestData);
+});
 
 // เสียงเตือนแยก 2 ภาษา — ชื่อ (ODOL/AMOL/... + ชื่อเล่น) อ่านด้วยเสียงอังกฤษ เพราะชื่อคนมีเป็นร้อยคน
 // ทำตารางคำอ่านไทยให้ครบทุกคนไม่ไหว เสียงอังกฤษอ่านชื่อได้ถูกต้องเองโดยไม่ต้องเทียบเสียงทีละคน
@@ -366,12 +386,34 @@ async function undoCheckin(userId, round, username){
   }catch(e){ console.error("ยกเลิกเช็คชื่อไม่สำเร็จ",e); }
 }
 
+async function resetStatus(userId, username){
+  if(!checkinUnlocked){
+    alert("ต้องกดปลดล็อกเช็คชื่อ (ปุ่มบนหัวจอ) ก่อน ถึงจะเอากลับที่นั่งได้ — กันเผลอกดพลาด");
+    return;
+  }
+  if(!confirm(`เอา ${username} กลับที่นั่งเลยไหม? (ใช้ตอนค้างสถานะไว้แต่ไม่ได้อยู่จริง)`)) return;
+  try{
+    const res=await fetch("/api/reset-status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:userId})});
+    if(!res.ok){
+      const err=await res.json().catch(()=>({}));
+      alert(err.error||"ปรับสถานะไม่สำเร็จ");
+      return;
+    }
+    loadData();
+  }catch(e){ console.error("ปรับสถานะไม่สำเร็จ",e); }
+}
+
 // event delegation (ผูกครั้งเดียวตอนโหลดหน้า) — เพราะตาราง re-render บ่อยจาก SSE ถ้าผูกใหม่ทุกครั้งจะรั่ว/ซ้ำ
 // ใช้ data-attribute แทนการยัด username ลง onclick ตรงๆ กัน username ที่มีเครื่องหมาย ' หลุดออกจาก JS string ได้ (stored XSS)
 document.getElementById("table-body").addEventListener("click",(e)=>{
   const btn=e.target.closest("[data-undo]");
   if(!btn) return;
   undoCheckin(btn.dataset.userId, parseInt(btn.dataset.round,10), btn.dataset.username);
+});
+document.getElementById("alert-zone").addEventListener("click",(e)=>{
+  const btn=e.target.closest("[data-reset]");
+  if(!btn) return;
+  resetStatus(btn.dataset.userId, btn.dataset.username);
 });
 
 // การ์ดสรุปด้านบน กดดูรายละเอียดรายคนได้ — "ออกนอกที่นั่ง" อ่านจากข้อมูลที่มีอยู่แล้ว (สด/ไม่ต้องยิง request)
@@ -574,11 +616,16 @@ function renderToDOM(data){
             ${r.ci}
             <span style="font-size:12px;color:${isOT?'#ff9d9d':'#ffcf5c'};width:90px;text-align:right;">${esc(p.status)}</span>
             <span class="tcell ${isOT?'over':''}" style="width:64px;text-align:right;">${isOT?'+'+fmtDur(p.duration_seconds-lim):fmtDur(lim-p.duration_seconds)}</span>
+            <button class="reset-btn" title="เอา ${esc(p.username)} กลับที่นั่ง" data-reset data-user-id="${p.user_id}" data-username="${esc(p.username)}"><i class="ti ti-player-stop" aria-hidden="true"></i> กลับที่นั่ง</button>
           </div>`; }).join("")}</div>`;
     } else az.innerHTML="";
 
+    // ค้นชื่อกรองเฉพาะตารางรายชื่อเท่านั้น — ไม่กระทบการ์ดสรุป/โซนเตือน/เสียงพูด (อิง people ที่ไม่กรองค้นหา
+    // เสมอ) ไม่งั้นพิมพ์ค้นหาคนหนึ่งแล้วเสียงเตือนเกินเวลาของคนอื่นจะเงียบหายไปด้วยโดยไม่ตั้งใจ
+    const tablePeople=searchQuery?people.filter(p=>p.username.toLowerCase().includes(searchQuery)):people;
+
     const GROUP_LABELS={1:"— วันหยุด —",2:"— ไม่ใช่กะนี้ —"};
-    document.getElementById("table-body").innerHTML=people.map((p,i)=>{
+    document.getElementById("table-body").innerHTML=tablePeople.length?tablePeople.map((p,i)=>{
       const r=rowData(p);
       const isActive=!r.isBack;
       const actColor=p.status==="ปวดหนัก"?"var(--x)":p.status==="ปวดน้อย"?"var(--pn)":p.status==="กินข้าว"?"var(--pn)":"var(--accent)";
@@ -588,7 +635,7 @@ function renderToDOM(data){
       else { rowStyle=`border-left:3px solid transparent;`; }
       if(p.checkin&&(p.checkin.round1.status==='offshift'||p.checkin.round1.status==='holiday'||p.checkin.round1.status==='dayoff')) rowStyle+="opacity:0.5;";
       // เส้นคั่นก่อนคนแรกของแต่ละกลุ่ม (คนทำงาน / วันหยุด / ไม่ใช่กะนี้) ให้เห็นชัดว่าแยกกัน ทุกหมวดหมู่
-      const g=groupOf(p), prevG=i>0?groupOf(people[i-1]):-1;
+      const g=groupOf(p), prevG=i>0?groupOf(tablePeople[i-1]):-1;
       const divider=(g!==prevG&&GROUP_LABELS[g])
         ? `<tr><td colspan="5" style="padding:7px 16px;font-size:11px;color:var(--muted2);border-top:1px solid var(--border-soft);background:var(--panel2);">${GROUP_LABELS[g]}</td></tr>`
         : "";
@@ -599,9 +646,13 @@ function renderToDOM(data){
         <td><span class="badge ${r.bcls}">${r.warn}${esc(r.label)}</span></td>
         <td><span class="total" data-total="${p.total_today_seconds||0}" data-active="${p.status!=="กลับที่นั่ง"?1:0}">${fmtDur((p.total_today_seconds||0)+(p.status!=="กลับที่นั่ง"?Math.floor((Date.now()-dataReceivedAt)/1000):0))}</span></td>
       </tr>`;
-    }).join("");
+    }).join("") : `<tr><td colspan="5" style="padding:26px 16px;text-align:center;color:var(--muted2);font-size:13px;">ไม่พบคนที่ค้นหา</td></tr>`;
 
     document.getElementById("updated").textContent="อัปเดต "+new Date().toLocaleTimeString("th-TH");
+    if(data.jed89_last_sync){
+      const mins=Math.max(0,Math.floor((Date.now()-new Date(data.jed89_last_sync).getTime())/60000));
+      document.getElementById("jed89-sync").textContent=`ซิงก์ตารางกะล่าสุด ${mins<1?"เมื่อสักครู่":mins+" นาทีที่แล้ว"}`;
+    }
 
     if(detailModalKind==="outnow") renderOutNowModal();
   }catch(e){ console.error("แสดงผลไม่สำเร็จ",e); }

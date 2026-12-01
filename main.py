@@ -57,6 +57,7 @@ SHIFT_ADMIN_CODE = os.environ.get("SHIFT_ADMIN_CODE", "")
 JED89_API_BASE = os.environ.get("JED89_API_BASE", "https://api.jed89.com/api/v1")
 JED89_SCHEDULE_API_KEY = os.environ.get("JED89_SCHEDULE_API_KEY", "")
 JED89_SYNC_INTERVAL = float(os.environ.get("JED89_SYNC_INTERVAL", "3600"))  # วินาที (ค่าเริ่มต้น 1 ชม.)
+_jed89_last_sync_at = None  # เวลาซิงก์ตารางกะจาก ops.jed89.com ล่าสุดที่สำเร็จ — โชว์ในหน้าแดชบอร์ด
 
 # เสียงเตือนเกินเวลา (ElevenLabs Text-to-Speech) — ถ้าไม่ตั้ง ELEVENLABS_API_KEY ไว้
 # หน้าเว็บจะ fallback ไปใช้เสียงเบราว์เซอร์ (speechSynthesis) แทนเอง
@@ -528,6 +529,7 @@ def jed89_fetch_and_apply_schedule(cur, year, month):
 def jed89_schedule_sync_loop():
     """เรียก jed89_fetch_and_apply_schedule ของเดือนนี้ + เดือนหน้าเป็นระยะ (ทุก JED89_SYNC_INTERVAL
     วินาที) แทนที่ต้องรอให้แอดมินส่งออก CSV มาวางเองทุกครั้งที่มีแก้ไข — ปิดอัตโนมัติถ้าไม่ได้ตั้งคีย์ไว้"""
+    global _jed89_last_sync_at
     if not JED89_SCHEDULE_API_KEY:
         return
     while True:
@@ -539,6 +541,7 @@ def jed89_schedule_sync_loop():
             with db(commit=True) as cur:
                 next_month = jed89_fetch_and_apply_schedule(cur, ny, nm)
             invalidate_calendar_cache()
+            _jed89_last_sync_at = datetime.now(timezone.utc)
             print(f"[jed89-sync] {now.year}-{now.month:02d}: {this_month} | {ny}-{nm:02d}: {next_month}")
         except Exception as e:
             print(f"[jed89-sync] error: {e}")
@@ -1266,6 +1269,27 @@ def undo_manual_checkin():
     return jsonify({"ok": True})
 
 
+@app.route("/api/reset-status", methods=["POST"])
+def reset_status():
+    """รีเซ็ตสถานะคนหนึ่งให้เป็น "กลับที่นั่ง" ทันที — ใช้ตอนมีคนค้างเกินเวลานานแต่ไม่ได้อยู่จริง
+    (ลืมกดกลับที่นั่ง/ไม่อยู่หน้าจอ) เดิมต้องแก้ตรง DB มือทุกครั้ง ไม่มีรหัสแอดมินกันเหมือนหน้าตารางกะ
+    เพราะหน้าแดชบอร์ดมีปุ่มล็อก (checkinUnlocked) กันเผลอกดอยู่แล้วเหมือนปุ่มเช็คชื่อมืออื่นๆ ในหน้านี้"""
+    data = request.get_json(silent=True) or {}
+    user_id = str(data.get("user_id") or "").strip()
+    if not user_id:
+        return jsonify({"error": "ต้องระบุ user_id"}), 400
+
+    with db(commit=True) as cur:
+        cur.execute(
+            "UPDATE current_status SET status = 'กลับที่นั่ง', since = %s WHERE user_id = %s",
+            (datetime.now(timezone.utc), user_id),
+        )
+        if cur.rowcount == 0:
+            return jsonify({"error": "ไม่พบคนนี้ในระบบ"}), 404
+    request_refresh()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/status")
 def api_status():
     shift_override = request.args.get("shift")
@@ -1846,6 +1870,7 @@ def _build_status_payload(cur, shift_override=None):
         "current_shift": current_shift,
         "is_override": shift_override is not None,
         "categories": CATEGORIES,
+        "jed89_last_sync": _jed89_last_sync_at.isoformat() if _jed89_last_sync_at else None,
     }
 
 
