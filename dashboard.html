@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>สถานะพนักงาน</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap">
 <style>
   :root {
     --bg: #0f0f14;
@@ -27,11 +28,11 @@
   }
   * { box-sizing: border-box; }
   body {
-    font-family: "Segoe UI", Tahoma, "Leelawadee UI", "Noto Sans Thai", sans-serif;
+    font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", Tahoma, "Leelawadee UI", sans-serif;
     background:
-      radial-gradient(circle at 8% -10%, rgba(99,102,241,.16), transparent 42%),
-      radial-gradient(circle at 95% 0%, rgba(236,72,153,.10), transparent 38%),
-      radial-gradient(circle at 50% 100%, rgba(34,211,238,.06), transparent 45%),
+      radial-gradient(circle at 10% -10%, rgba(124,58,237,.18), transparent 40%),
+      radial-gradient(circle at 100% 0%, rgba(236,72,153,.11), transparent 38%),
+      radial-gradient(circle at 50% 100%, rgba(34,211,238,.05), transparent 45%),
       var(--bg);
     background-attachment: fixed;
     margin: 0; padding: 24px;
@@ -111,12 +112,12 @@
     transition: transform 0.15s ease, border-color 0.15s ease;
   }
   .sum-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.18); }
-  .sum-card::before { content:""; position:absolute; inset:0; z-index:0; opacity:.95; }
+  .sum-card::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; z-index:0; }
   .sum-card > * { position:relative; z-index:1; }
-  .sum-card[data-kind="outnow"]::before { background: radial-gradient(120% 140% at 0% 0%, rgba(99,102,241,.34), rgba(99,102,241,.02) 60%); }
-  .sum-card.tone-heavy::before { background: radial-gradient(120% 140% at 0% 0%, rgba(229,115,115,.32), rgba(229,115,115,.02) 60%); }
-  .sum-card.tone-light::before { background: radial-gradient(120% 140% at 0% 0%, rgba(240,180,41,.32), rgba(240,180,41,.02) 60%); }
-  .sum-card.tone-neutral::before { background: radial-gradient(120% 140% at 0% 0%, rgba(138,138,255,.28), rgba(138,138,255,.02) 60%); }
+  .sum-card[data-kind="outnow"]::before { background: var(--accent2); }
+  .sum-card.tone-heavy::before { background: var(--x); }
+  .sum-card.tone-light::before { background: var(--pn); }
+  .sum-card.tone-neutral::before { background: var(--n); }
   .sum-card .icon { font-size:18px; opacity:.9; }
   .sum-card .label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; font-weight:700; }
   .sum-card .value { font-size:26px; font-weight:800; color:#fff; letter-spacing:-.02em; line-height:1; }
@@ -163,6 +164,9 @@
   td { padding:11px 16px; }
   td:first-child { padding-left:13px; }
   .uname { font-weight:700; color:#fff; font-family:"Cascadia Code","Consolas",monospace; font-size:12.5px; }
+  .uname-wrap { display:inline-flex; align-items:center; gap:10px; }
+  .avatar { width:26px; height:26px; border-radius:9px; display:inline-flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:800; color:#fff; flex-shrink:0; font-family:"Plus Jakarta Sans",sans-serif; }
+  .avatar.sm { width:22px; height:22px; border-radius:8px; font-size:9.5px; }
 
   .ci-icons { display:inline-flex; gap:5px; align-items:center; }
   .ci { display:inline-flex; width:22px; height:22px; border-radius:50%; align-items:center; justify-content:center; font-size:11px; border:none; padding:0; font-family:inherit; cursor:pointer; transition:all 0.15s ease; color:#fff; }
@@ -195,7 +199,7 @@
 <div class="content">
   <div class="header">
     <div class="title-wrap">
-      <i class="ti ti-clipboard-list" style="font-size:22px; color:var(--accent2);" aria-hidden="true"></i>
+      <span style="width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--pink));display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;"><i class="ti ti-clipboard-list" style="font-size:17px; color:#fff;" aria-hidden="true"></i></span>
       <span class="title">สถานะพนักงานวันนี้</span>
       <span class="live" id="live-badge"><span class="dot"></span> เรียลไทม์</span>
     </div>
@@ -343,6 +347,24 @@ function speakWarning(n,a){ announceOvertime(n,a,false); }
 // กันชื่อผู้ใช้ที่มีอักขระ HTML (เช่น <img onerror=...>) รันสคริปต์บนหน้าเว็บ
 function esc(v){ return String(v==null?"":v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
+// วงกลมอักษรย่อหน้าชื่อ — สีคงที่ต่อคน (แฮชจากชื่อผู้ใช้) ไม่ใช่สุ่มใหม่ทุกครั้งที่วาด กันสีกระพริบตอน re-render
+const AVATAR_COLORS=["#4f46e5","#0891b2","#7c3aed","#be185d","#0d9488","#c2410c","#4338ca","#059669"];
+function avatarColor(name){
+  let h=0; const s=String(name||"");
+  for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))>>>0; }
+  return AVATAR_COLORS[h%AVATAR_COLORS.length];
+}
+// รูปแบบ username บริษัท "แผนก-ชื่อเล่น-เว็บ" (เช่น AMOL-NEO-XO789) — เอา 2 ตัวแรกของชื่อเล่น (ท่อนกลาง)
+function initialsOf(name){
+  const parts=String(name||"").split("-");
+  const seg=(parts.length>1?parts[1]:parts[0])||"";
+  const letters=seg.replace(/[^A-Za-zก-๙]/g,"");
+  return (letters.slice(0,2)||"?").toUpperCase();
+}
+function avatarHtml(name, sizeCls){
+  return `<span class="avatar${sizeCls?" "+sizeCls:""}" style="background:${avatarColor(name)};">${esc(initialsOf(name))}</span>`;
+}
+
 function badgeClass(s){ return s==="กลับที่นั่ง"?"b-back":s==="ปวดหนัก"?"b-heavy":s==="ปวดน้อย"?"b-light":s==="กินข้าว"?"b-food":""; }
 // ไอคอน + โทนสีการ์ดสรุปด้านบน จับคู่กับกิจกรรม — ไม่รู้จักก็มี fallback กันการ์ดโล้นๆ ไม่มีไอคอน
 const ACTIVITY_ICON={"ปวดหนัก":"🚻","ปวดน้อย":"🚹","กินข้าว":"🍽️"};
@@ -438,7 +460,7 @@ function renderOutNowModal(){
   const body=document.getElementById("detail-modal-body");
   body.innerHTML=outPeople.length ? outPeople.map(p=>`
     <div class="modal-row">
-      <span class="uname" style="flex:1;">${esc(p.username)}</span>
+      <span class="uname-wrap" style="flex:1;">${avatarHtml(p.username,"sm")}<span class="uname">${esc(p.username)}</span></span>
       <span class="badge ${badgeClass(p.status)}">${esc(p.status)}</span>
       <span class="tcell" data-countdown="${p.duration_seconds||0}" style="width:70px;text-align:right;">${fmtDur(p.duration_seconds||0)}</span>
     </div>`).join("") : `<div class="modal-empty">ไม่มีใครออกนอกที่นั่งตอนนี้</div>`;
@@ -461,7 +483,7 @@ async function fetchAndRenderActivityModal(activity){
     const body=document.getElementById("detail-modal-body");
     body.innerHTML=people.length ? people.map(p=>`
       <div class="modal-row">
-        <span class="uname" style="flex:1;">${esc(p.username)}</span>
+        <span class="uname-wrap" style="flex:1;">${avatarHtml(p.username,"sm")}<span class="uname">${esc(p.username)}</span></span>
         <span style="color:var(--muted);width:56px;text-align:right;">${p.count} ครั้ง</span>
         <span class="tcell" style="width:70px;text-align:right;">${fmtDur(p.total_seconds)}</span>
       </div>`).join("") : `<div class="modal-empty">ยังไม่มีใครกดวันนี้</div>`;
@@ -612,7 +634,7 @@ function renderToDOM(data){
         ${alertPeople.map((p,i)=>{ const r=rowData(p); const lim=OVERTIME_LIMITS[p.status]; const isOT=p.duration_seconds>lim;
           return `<div style="display:flex;align-items:center;gap:14px;padding:11px 16px;border-top:1px solid var(--border-soft);">
             <span class="dot" style="background:${isOT?'var(--x)':'var(--pn)'};"></span>
-            <span class="uname" style="flex:1;font-size:13px;">${esc(p.username)}</span>
+            <span class="uname-wrap" style="flex:1;">${avatarHtml(p.username)}<span class="uname" style="font-size:13px;">${esc(p.username)}</span></span>
             ${r.ci}
             <span style="font-size:12px;color:${isOT?'#ff9d9d':'#ffcf5c'};width:90px;text-align:right;">${esc(p.status)}</span>
             <span class="tcell ${isOT?'over':''}" style="width:64px;text-align:right;">${isOT?'+'+fmtDur(p.duration_seconds-lim):fmtDur(lim-p.duration_seconds)}</span>
@@ -640,7 +662,7 @@ function renderToDOM(data){
         ? `<tr><td colspan="5" style="padding:7px 16px;font-size:11px;color:var(--muted2);border-top:1px solid var(--border-soft);background:var(--panel2);">${GROUP_LABELS[g]}</td></tr>`
         : "";
       return divider+`<tr style="${rowStyle}">
-        <td><span class="uname">${esc(p.username)}</span></td>
+        <td><span class="uname-wrap">${avatarHtml(p.username)}<span class="uname">${esc(p.username)}</span></span></td>
         <td>${r.ci}</td>
         <td>${r.timeHtml}</td>
         <td><span class="badge ${r.bcls}">${r.warn}${esc(r.label)}</span></td>
