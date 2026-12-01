@@ -573,8 +573,9 @@ function renderToDOM(data){
       <div class="sum-card" data-kind="outnow"><span class="icon">🚶</span><div class="label">ออกนอกที่นั่ง</div><div class="value">${summary.out_now}</div></div>
       ${Object.entries(summary.activity_counts_today).map(([a,c])=>`<div class="sum-card ${ACTIVITY_TONE[a]||"tone-neutral"}" data-kind="activity" data-activity="${esc(a)}"><span class="icon">${ACTIVITY_ICON[a]||"📋"}</span><div class="label">${esc(a)}วันนี้</div><div class="value">${c} ครั้ง</div></div>`).join("")}`;
 
-    // 3 กลุ่มเรียงตามลำดับเสมอ ไม่ว่าจะดูหมวดไหน: 0=คนทำงาน (รวม holiday ที่ยังไม่เช็คชื่อ) 1=วันหยุด 2=ไม่ใช่กะนี้
-    const groupOf=p=>{ if(!p.checkin) return 0; const s=p.checkin.round1.status; if(s==="dayoff") return 1; if(s==="offshift") return 2; return 0; };
+    // 3 กลุ่มเรียงตามลำดับเสมอ ไม่ว่าจะดูหมวดไหน: 0=คนทำงาน 1=วันหยุด (รวม holiday ด้วย — ยังกดเช็คชื่อ
+    // ได้ปกติ แค่ย้ายมาอยู่ท้ายแถวคนทำงานไม่ให้ปนกัน) 2=ไม่ใช่กะนี้
+    const groupOf=p=>{ if(!p.checkin) return 0; const s=p.checkin.round1.status; if(s==="dayoff"||s==="holiday") return 1; if(s==="offshift") return 2; return 0; };
 
     // แท็บหมวดหมู่กรองทุกอย่างตั้งแต่ตรงนี้ — ตาราง, โซนเตือน, เสียงแจ้งเตือน ล้วนอยู่ในหมวดที่กำลังดูอยู่เท่านั้น
     const scoped=selectedCategory==="ทั้งหมด"?data.people:data.people.filter(p=>p.category===selectedCategory);
