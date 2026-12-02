@@ -1005,7 +1005,10 @@ def get_shift_calendar():
     last_day = f"{year:04d}-{month:02d}-{days_in_month:02d}"
 
     with db() as cur:
-        cur.execute("SELECT username, shift FROM shift_assignments ORDER BY username")
+        cur.execute(
+            "SELECT username, shift FROM shift_assignments WHERE 1=1" + EXCLUDE_SQL + " ORDER BY username",
+            EXCLUDE_PARAMS,
+        )
         assignments = cur.fetchall()
         cur.execute(
             "SELECT username, day, code FROM shift_calendar WHERE day BETWEEN %s AND %s",
