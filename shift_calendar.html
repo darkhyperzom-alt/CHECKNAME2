@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>ตารางกะรายเดือน</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap">
 <style>
   :root {
     --bg: #0f0f14;
@@ -25,11 +26,11 @@
   }
   * { box-sizing: border-box; }
   body {
-    font-family: "Segoe UI", Tahoma, "Leelawadee UI", "Noto Sans Thai", sans-serif;
+    font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", Tahoma, "Leelawadee UI", sans-serif;
     background:
-      radial-gradient(circle at 8% -10%, rgba(99,102,241,.16), transparent 42%),
-      radial-gradient(circle at 95% 0%, rgba(236,72,153,.10), transparent 38%),
-      radial-gradient(circle at 50% 100%, rgba(34,211,238,.06), transparent 45%),
+      radial-gradient(circle at 10% -10%, rgba(124,58,237,.18), transparent 40%),
+      radial-gradient(circle at 100% 0%, rgba(236,72,153,.11), transparent 38%),
+      radial-gradient(circle at 50% 100%, rgba(34,211,238,.05), transparent 45%),
       var(--bg);
     background-attachment: fixed;
     margin: 0;
@@ -109,13 +110,13 @@
     transition: transform .15s ease, border-color .15s ease;
   }
   .stat-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.18); }
-  .stat-card::before { content: ""; position: absolute; inset: 0; z-index: 0; opacity: .95; }
+  .stat-card::before { content: ""; position: absolute; left:0; top:0; bottom:0; width:4px; z-index: 0; }
   .stat-card > * { position: relative; z-index: 1; }
-  .stat-card.morning::before { background: radial-gradient(120% 140% at 0% 0%, rgba(76,175,110,.36), rgba(76,175,110,.02) 60%); }
-  .stat-card.night::before { background: radial-gradient(120% 140% at 0% 0%, rgba(138,138,255,.34), rgba(138,138,255,.02) 60%); }
-  .stat-card.off::before { background: radial-gradient(120% 140% at 0% 0%, rgba(229,115,115,.32), rgba(229,115,115,.02) 60%); }
-  .stat-card.pn::before { background: radial-gradient(120% 140% at 0% 0%, rgba(240,180,41,.32), rgba(240,180,41,.02) 60%); }
-  .stat-card.total::before { background: radial-gradient(120% 140% at 0% 0%, rgba(99,102,241,.36), rgba(236,72,153,.10) 65%); }
+  .stat-card.morning::before { background: var(--d); }
+  .stat-card.night::before { background: var(--n); }
+  .stat-card.off::before { background: var(--x); }
+  .stat-card.pn::before { background: var(--pn); }
+  .stat-card.total::before { background: linear-gradient(180deg, var(--accent), var(--pink)); }
   .stat-card.active { border-color: rgba(255,255,255,.4); box-shadow: 0 8px 24px -8px rgba(0,0,0,.5); }
   .stat-top { display: flex; align-items: flex-start; justify-content: space-between; }
   .stat-icon { font-size: 19px; opacity: .9; }
