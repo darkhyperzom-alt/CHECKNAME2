@@ -889,6 +889,14 @@ async def edited_handler(event):
     await process_event(event)
 
 
+# user_id ที่เคยเช็ค/บันทึกชื่อไปแล้วในรอบการรันนี้ — กัน ensure_known_user ยิง DB ซ้ำทุกครั้งที่คนๆ
+# เดิมเช็คชื่อ (เดิมยิงทุกครั้งไม่มีเว้น ทำให้ตอนเปิดรอบใหม่คนเช็คชื่อพร้อมกันเป็นร้อย connection pool
+# เต็มจนบางครั้ง /api/status ยิง error ไปเลย — ON CONFLICT DO NOTHING ของ ensure_known_user ทำให้ไม่เคย
+# อัปเดตชื่อซ้ำอยู่แล้ว แคชนี้เลยไม่เปลี่ยนพฤติกรรม แค่เลิกยิง DB ที่รู้คำตอบอยู่แล้วทิ้งเปล่าๆ) รีเซ็ตเองทุก
+# ครั้งที่บอทรีสตาร์ท (ทุก 4 ชม. ผ่าน watchdog) ไม่ต้องกังวลว่าจะค้างข้อมูลเก่าข้ามวัน
+_known_checkin_user_ids = set()
+
+
 async def process_event(event):
     # raw_text = ข้อความล้วน ไม่มีสัญลักษณ์ markdown (** __ ` ) ปนมา
     # ถ้าใช้ .text บอทที่ใส่ตัวหนา/ขีดเส้นใต้จะทำให้ regex หาไม่เจอ
@@ -937,10 +945,12 @@ async def process_event(event):
             # (first_name) แทน เพราะทั้งบริษัทตั้งชื่อ Telegram เป็น "แผนก-ชื่อ-เว็บ" กันอยู่แล้ว (ยืนยันจาก
             # ข้อมูลจริงหลายคน) — กรอง EXCLUDED_SUFFIXES เหมือนเดิมกันบัญชีที่ไม่ใช่พนักงานเราหลุดเข้ามา
             try:
-                sender = await event.get_sender()
-                display_name = (getattr(sender, "first_name", "") or "").strip()
-                if display_name and not EXCLUDED_SUFFIX_RE.search(display_name):
-                    await asyncio.to_thread(ensure_known_user, display_name, sender_id, when)
+                if sender_id not in _known_checkin_user_ids:
+                    sender = await event.get_sender()
+                    display_name = (getattr(sender, "first_name", "") or "").strip()
+                    if display_name and not EXCLUDED_SUFFIX_RE.search(display_name):
+                        await asyncio.to_thread(ensure_known_user, display_name, sender_id, when)
+                    _known_checkin_user_ids.add(sender_id)
             except Exception as e:
                 print(f"[{stamp}] หาชื่อ Telegram ของ user_id {sender_id} ไม่สำเร็จ: {type(e).__name__}: {e}")
 
