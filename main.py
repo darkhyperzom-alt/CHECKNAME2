@@ -23,6 +23,7 @@ import requests
 
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
+from telethon.tl.types import InputMessagesFilterPinned
 from flask import Flask, jsonify, send_from_directory, request, Response
 
 # ----- ตั้งค่า -----
@@ -71,6 +72,12 @@ DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "8"))
 SHIFT_CACHE_TTL = 60  # วินาที — cache ตารางกะไว้ ไม่ต้อง query ทุกครั้ง
 # รอบสูงสุดระหว่างการ refresh (วินาที) — ถ้ามีข้อความใหม่จาก Telegram จะ refresh ทันทีไม่ต้องรอครบ
 SNAPSHOT_INTERVAL = float(os.environ.get("SNAPSHOT_INTERVAL", "2"))
+
+# สำรองกรณี event ข้อความประกาศรอบหลุดจากการรับแบบเรียลไทม์ (เคยเกิดจริง 10 ธ.ค. 2026 — connection ไม่ขาด
+# แต่ข้อความประกาศรอบที่ 3 ข้อความเดียวไม่ถูกส่งมาที่ event handler เลย ทำให้คนเช็คชื่อรอบ 3 ไปติดรอบ 2
+# แทนเป็นร้อยคน) โพลล์ข้อความที่ปักหมุดล่าสุดในกลุ่มเช็คชื่อเป็นระยะแทน กันพลาดรอบใหม่เกิน
+# PINNED_POLL_INTERVAL วินาที แม้ live event จะหลุดไปจริงๆ ก็ตาม
+PINNED_POLL_INTERVAL = float(os.environ.get("PINNED_POLL_INTERVAL", "30"))
 
 # ปุ่มกิจกรรมที่บอทมี — เพิ่มปุ่มใหม่ได้โดยไม่ต้องแก้โค้ด
 # ตั้ง env: ACTIVITIES=กินข้าว,ปวดหนัก,ปวดน้อย,พักเบรก
@@ -665,7 +672,8 @@ def get_current_shift_rounds(now, override=None):
 
 def save_round_announcement(round_label, now):
     """บันทึกเวลาประกาศรอบ — กันข้อความประกาศเก่าที่มาถึงช้า (backlog หลัง reconnect) เขียนทับ
-    เวลาประกาศจริงที่ใหม่กว่าที่บันทึกไว้แล้ว ไม่งั้น checkin_log ที่ผูกกับรอบนี้จะพลอยเพี้ยนตามไปด้วย"""
+    เวลาประกาศจริงที่ใหม่กว่าที่บันทึกไว้แล้ว ไม่งั้น checkin_log ที่ผูกกับรอบนี้จะพลอยเพี้ยนตามไปด้วย
+    คืนค่า True ถ้าเพิ่ง insert/update จริง (ไว้ให้ pinned_announcement_poll_loop รู้ว่าควร log/refresh ไหม)"""
     with db(commit=True) as cur:
         cur.execute(
             """
@@ -677,6 +685,36 @@ def save_round_announcement(round_label, now):
             """,
             (round_label, now),
         )
+        return cur.rowcount > 0
+
+
+async def pinned_announcement_poll_loop():
+    """สำรองกรณี event ประกาศรอบหลุดจากการรับแบบเรียลไทม์ของ Telethon (ยืนยันเกิดจริง 10 ธ.ค. 2026 —
+    connection ไม่ได้ขาดเลย ข้อความอื่นยังประมวลผลต่อเนื่อง แต่ข้อความประกาศรอบที่ 3 ข้อความเดียวไม่ถูกส่ง
+    มาที่ NewMessage/MessageEdited handler เลย ทำให้คนเช็คชื่อรอบ 3 ไปติดรอบ 2 แทนเป็นร้อยคน กว่าจะรู้ตัว
+    ก็ต้องตามแก้ย้อนหลังด้วยมือ) โพลล์ข้อความที่ปักหมุดล่าสุดในกลุ่มเช็คชื่อเป็นระยะแทน — เบาเพราะขอแค่
+    ข้อความเดียว (ปักหมุด) ไม่ต้องไล่ history ทั้งกลุ่ม เรียก save_round_announcement ซ้ำได้เรื่อยๆ โดยไม่
+    เสียหาย (กันด้วย WHERE announced_at ใหม่กว่าอยู่แล้ว) จึงจะ log/refresh เฉพาะตอนที่เจอรอบใหม่จริงๆ"""
+    if not checkin_group_id:
+        return
+    while True:
+        try:
+            msg = None
+            async for m in client.iter_messages(checkin_group_id, limit=1, filter=InputMessagesFilterPinned()):
+                msg = m
+                break
+            if msg:
+                text = msg.raw_text or msg.text or ""
+                when = msg.edit_date or msg.date
+                label = detect_round_label(text, when)
+                if label:
+                    changed = await asyncio.to_thread(save_round_announcement, label, when)
+                    if changed:
+                        request_refresh()
+                        print(f"[pinned-poll] เจอประกาศรอบใหม่จากข้อความปักหมุด (เผื่อ event หลักพลาดไป): {label}")
+        except Exception as e:
+            print(f"[pinned-poll] error: {type(e).__name__}: {e}")
+        await asyncio.sleep(PINNED_POLL_INTERVAL)
 
 
 def save_checkin(user_id, now):
@@ -2094,6 +2132,10 @@ if __name__ == "__main__":
 
     print("กำลังฟังข้อความใหม่จากกลุ่ม Telegram... (กด Ctrl+C เพื่อหยุด)")
     with client:
+        if checkin_group_id:
+            client.loop.create_task(pinned_announcement_poll_loop())
+            print(f"โพลล์ข้อความปักหมุดในกลุ่มเช็คชื่อทุก {PINNED_POLL_INTERVAL:.0f} วินาที (สำรองกัน event ประกาศรอบหลุด)")
+
         if os.environ.get("DUMP_DIALOGS_ON_START"):
             async def _dump_dialogs_once():
                 """รันครั้งเดียวตอนบอทเริ่ม — เช็คว่าบัญชี TG_SESSION อยู่ในแชทไหนบ้าง (ลง log)
