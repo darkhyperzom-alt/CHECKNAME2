@@ -2149,4 +2149,24 @@ if __name__ == "__main__":
                       f"เรียก ensure_known_user {backfilled} ครั้ง, ข้ามเพราะเป็นบอท {skipped_bot}, "
                       f"ข้ามเพราะชื่อ/suffix ไม่ผ่าน {skipped_excluded}")
             client.loop.create_task(_backfill_checkin_names())
+
+        if os.environ.get("DUMP_RECENT_CHECKIN_MSGS") and checkin_group_id:
+            async def _dump_recent_checkin_msgs():
+                """รันครั้งเดียว — หาว่าทำไมประกาศรอบที่ 3 วันนี้ไม่ถูกตรวจจับ: ไล่ดูข้อความล่าสุดในกลุ่ม
+                เช็คชื่อ ไม่สนว่าส่งโดยใคร เพื่อดูว่ามีข้อความที่ detect_round_label ควรจับได้ไหม"""
+                try:
+                    n = int(os.environ.get("DUMP_RECENT_CHECKIN_MSGS") or 40)
+                except ValueError:
+                    n = 40
+                try:
+                    async for msg in client.iter_messages(checkin_group_id, limit=n):
+                        raw = msg.raw_text or msg.text or ""
+                        if not raw.strip():
+                            continue
+                        label = detect_round_label(raw, msg.edit_date or msg.date)
+                        print(f"[dump-msgs] date={msg.date} edit={msg.edit_date} sender={msg.sender_id} "
+                              f"detect={label!r} text={raw[:200]!r}")
+                except Exception as e:
+                    print(f"[dump-msgs] error: {type(e).__name__}: {e}")
+            client.loop.create_task(_dump_recent_checkin_msgs())
         client.run_until_disconnected()
