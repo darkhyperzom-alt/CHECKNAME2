@@ -2211,4 +2211,77 @@ if __name__ == "__main__":
                 except Exception as e:
                     print(f"[dump-msgs] error: {type(e).__name__}: {e}")
             client.loop.create_task(_dump_recent_checkin_msgs())
+
+        if os.environ.get("BACKFILL_STATUS_GAP") and group_id:
+            async def _backfill_status_gap():
+                """รันครั้งเดียว — กู้ข้อความยืนยันสถานะ (กลุ่มหลัก TG_GROUP_ID: กดไปไหน/กลับที่นั่ง) ที่หลุด
+                ไปตอนบอทต่อ Telegram ไม่ติดช่วงหนึ่ง (เราไม่ได้เปิด catch_up ตอน connect ใหม่ ข้อความที่พลาด
+                ไปเลยไม่ถูกเล่นซ้ำเองอัตโนมัติ) มาใส่ status_log/current_status ย้อนหลัง โดยไล่ประวัติข้อความ
+                จริงจาก Telegram (ข้อความยืนยันยังอยู่ที่นั่นเสมอ ต่อให้ตอนนั้นบอทไม่ได้ต่ออยู่ก็ตาม)
+                ตั้งค่า BACKFILL_STATUS_GAP=<start_iso>,<end_iso> (เวลา UTC ไม่ใส่ timezone เช่น
+                2026-12-14T15:35:00,2026-12-14T16:19:00) แล้วปิดกลับหลังรันเสร็จ
+                กันเขียนทับสถานะจริงที่ใหม่กว่า: UPDATE current_status เฉพาะตอนเวลาที่กู้มาใหม่กว่าเท่านั้น
+                กันกู้ซ้ำซ้อน: เช็ค status_log (user_id, timestamp, activity) ที่ตรงกันเป๊ะก่อนเขียนทุกครั้ง"""
+                try:
+                    start_s, end_s = os.environ["BACKFILL_STATUS_GAP"].split(",")
+                    start_dt = datetime.fromisoformat(start_s.strip()).replace(tzinfo=timezone.utc)
+                    end_dt = datetime.fromisoformat(end_s.strip()).replace(tzinfo=timezone.utc)
+                except Exception as e:
+                    print(f"[backfill-status-gap] รูปแบบ BACKFILL_STATUS_GAP ผิด (ต้องเป็น start,end แบบ ISO): {e}")
+                    return
+
+                def _apply(data, when):
+                    with db(commit=True) as cur:
+                        cur.execute(
+                            "SELECT 1 FROM status_log WHERE user_id=%s AND timestamp=%s AND activity=%s",
+                            (data["user_id"], when, data["activity"]),
+                        )
+                        if cur.fetchone():
+                            return "ซ้ำเดิม (ข้าม)"
+                        cur.execute(
+                            "INSERT INTO status_log (user_id, username, activity, timestamp, raw_text) VALUES (%s, %s, %s, %s, %s)",
+                            (data["user_id"], data["username"], data["activity"], when, data["raw"]),
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO current_status (user_id, username, status, since)
+                            VALUES (%s, %s, %s, %s)
+                            ON CONFLICT (user_id) DO UPDATE SET
+                                username = EXCLUDED.username,
+                                status = EXCLUDED.status,
+                                since = EXCLUDED.since
+                            WHERE EXCLUDED.since > current_status.since
+                            """,
+                            (data["user_id"], data["username"], data["activity"], when),
+                        )
+                        return "กู้คืนแล้ว"
+
+                found = applied = 0
+                try:
+                    async for msg in client.iter_messages(group_id, offset_date=end_dt + timedelta(minutes=2)):
+                        when = msg.edit_date or msg.date
+                        if when is None:
+                            continue
+                        if when.tzinfo is None:
+                            when = when.replace(tzinfo=timezone.utc)
+                        if when > end_dt:
+                            continue
+                        if when < start_dt:
+                            break
+                        text = msg.raw_text or msg.text or ""
+                        if not text:
+                            continue
+                        data = parse_message(text)
+                        if not data:
+                            continue
+                        found += 1
+                        result = await asyncio.to_thread(_apply, data, when)
+                        if result == "กู้คืนแล้ว":
+                            applied += 1
+                        print(f"[backfill-status-gap] {when} {data['username']} -> {data['activity']} ({result})")
+                except Exception as e:
+                    print(f"[backfill-status-gap] error: {type(e).__name__}: {e}")
+                request_refresh()
+                print(f"[backfill-status-gap] เสร็จแล้ว ({start_dt} ถึง {end_dt}) — เจอข้อความยืนยันที่ parse ได้ {found} รายการ, กู้คืนเข้า DB {applied} รายการ")
+            client.loop.create_task(_backfill_status_gap())
         client.run_until_disconnected()
