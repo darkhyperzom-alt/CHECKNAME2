@@ -2212,6 +2212,89 @@ if __name__ == "__main__":
                     print(f"[dump-msgs] error: {type(e).__name__}: {e}")
             client.loop.create_task(_dump_recent_checkin_msgs())
 
+        if os.environ.get("DUMP_CHECKIN_GAP") and checkin_group_id:
+            async def _dump_checkin_gap():
+                """รันครั้งเดียว (อ่านอย่างเดียว ไม่เขียน DB) — เช็คว่าช่วงที่บอทต่อ Telegram ไม่ติด
+                กระทบรอบเช็คชื่อ (กลุ่มเช็คชื่อ TG_GROUP_ID_CHECKIN) ไหม: ไล่ข้อความจริงในกลุ่มช่วงนั้น
+                แยกเป็นข้อความประกาศรอบ กับข้อความที่น่าจะเป็นการเช็คชื่อ (รูป/แคปชั่น ไม่ใช่บอท ไม่ใช่คำสั่ง)
+                แล้วเทียบกับ checkin_log ของแต่ละคนว่ามีแถวในรอบ/เวลาใกล้เคียงอยู่แล้วหรือยัง
+                ตั้งค่า DUMP_CHECKIN_GAP=<start_iso>,<end_iso> (UTC) แล้วปิดกลับหลังรันเสร็จ"""
+                try:
+                    start_s, end_s = os.environ["DUMP_CHECKIN_GAP"].split(",")
+                    start_dt = datetime.fromisoformat(start_s.strip()).replace(tzinfo=timezone.utc)
+                    end_dt = datetime.fromisoformat(end_s.strip()).replace(tzinfo=timezone.utc)
+                except Exception as e:
+                    print(f"[dump-checkin-gap] รูปแบบ DUMP_CHECKIN_GAP ผิด (ต้องเป็น start,end แบบ ISO): {e}")
+                    return
+
+                def _round_rows():
+                    with db() as cur:
+                        cur.execute("SELECT round_label, announced_at FROM round_status ORDER BY announced_at DESC")
+                        return cur.fetchall()
+
+                def _checkin_rows(uid):
+                    with db() as cur:
+                        cur.execute(
+                            "SELECT round_label, checked_at FROM checkin_log WHERE user_id=%s ORDER BY checked_at DESC LIMIT 5",
+                            (uid,),
+                        )
+                        return cur.fetchall()
+
+                rows = await asyncio.to_thread(_round_rows)
+                print(f"[dump-checkin-gap] round_status ปัจจุบันทั้งหมด:")
+                for r in rows:
+                    print(f"[dump-checkin-gap]   {r['round_label']} -> ประกาศล่าสุด {r['announced_at']}")
+
+                announcements, candidates, skipped = 0, 0, 0
+                try:
+                    async for msg in client.iter_messages(checkin_group_id, offset_date=end_dt + timedelta(minutes=2)):
+                        when = msg.edit_date or msg.date
+                        if when is None:
+                            continue
+                        if when.tzinfo is None:
+                            when = when.replace(tzinfo=timezone.utc)
+                        if when > end_dt:
+                            continue
+                        if when < start_dt:
+                            break
+
+                        raw = msg.raw_text or msg.text or ""
+                        label = detect_round_label(raw, when)
+                        if label:
+                            announcements += 1
+                            print(f"[dump-checkin-gap] *** ข้อความประกาศรอบ *** {when} detect={label!r} text={raw[:150]!r}")
+                            continue
+
+                        has_photo = bool(msg.photo or msg.media)
+                        if not has_photo and not raw.strip():
+                            continue  # ข้อความเปล่าไม่มีรูปด้วย ไม่ใช่การเช็คชื่อแน่ๆ
+                        if raw.startswith("/"):
+                            skipped += 1
+                            continue
+                        if not has_photo and len(raw) > CHECKIN_MAX_LEN:
+                            skipped += 1
+                            continue
+                        try:
+                            sender = await msg.get_sender()
+                            if getattr(sender, "bot", False):
+                                skipped += 1
+                                continue
+                        except Exception:
+                            sender = None
+
+                        candidates += 1
+                        uid = str(msg.sender_id)
+                        name = (getattr(sender, "first_name", "") or "") if sender else ""
+                        existing = await asyncio.to_thread(_checkin_rows, uid)
+                        existing_str = "; ".join(f"{e['round_label']}@{e['checked_at']}" for e in existing) or "(ไม่มีประวัติเลย)"
+                        print(f"[dump-checkin-gap] เช็คชื่อ? {when} user_id={uid} name={name!r} "
+                              f"has_photo={has_photo} checkin_log เดิม: {existing_str}")
+                except Exception as e:
+                    print(f"[dump-checkin-gap] error: {type(e).__name__}: {e}")
+                print(f"[dump-checkin-gap] เสร็จแล้ว ({start_dt} ถึง {end_dt}) — ข้อความประกาศรอบ {announcements} รายการ, "
+                      f"น่าจะเป็นการเช็คชื่อ {candidates} รายการ, ข้ามเพราะไม่เข้าเงื่อนไข {skipped} รายการ")
+            client.loop.create_task(_dump_checkin_gap())
+
         if os.environ.get("BACKFILL_STATUS_GAP") and group_id:
             async def _backfill_status_gap():
                 """รันครั้งเดียว — กู้ข้อความยืนยันสถานะ (กลุ่มหลัก TG_GROUP_ID: กดไปไหน/กลับที่นั่ง) ที่หลุด
