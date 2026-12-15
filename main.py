@@ -2447,4 +2447,23 @@ if __name__ == "__main__":
                 print(f"[fix-round-announced-at] {round_label}: announced_at {before} -> {new_dt} "
                       f"(source_message_id -> {pinned_msg_id})")
             client.loop.create_task(_fix_round_announced_at())
+
+        if os.environ.get("DUMP_ACTIVE_SESSIONS"):
+            async def _dump_active_sessions():
+                """อ่านอย่างเดียว — ไล่ดูว่ามี session อื่นล็อกอินบัญชีเดียวกับบอทอยู่ไหม (เผื่อเป็นสาเหตุที่
+                เจอ AuthKeyDuplicatedError วันที่ 15 ธ.ค. 2026 — session ถูกใช้จาก 2 IP พร้อมกัน)"""
+                from telethon.tl.functions.account import GetAuthorizationsRequest
+                try:
+                    result = await client(GetAuthorizationsRequest())
+                    print(f"[active-sessions] พบทั้งหมด {len(result.authorizations)} session")
+                    for a in result.authorizations:
+                        print(
+                            f"[active-sessions] current={a.current} device={a.device_model!r} "
+                            f"platform={a.platform} app={a.app_name} {a.app_version} "
+                            f"ip={a.ip} ประเทศ={a.country} สร้างเมื่อ={a.date_created} "
+                            f"ใช้งานล่าสุด={a.date_active}"
+                        )
+                except Exception as e:
+                    print(f"[active-sessions] error: {type(e).__name__}: {e}")
+            client.loop.create_task(_dump_active_sessions())
         client.run_until_disconnected()
