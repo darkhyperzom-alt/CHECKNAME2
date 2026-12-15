@@ -2413,6 +2413,19 @@ if __name__ == "__main__":
                           f"(ต้องเป็น <เช้า1/เช้า2/เช้า3/ดึก1/ดึก2/ดึก3>|<iso_time>): {e}")
                     return
 
+                # เอา message_id ของข้อความที่ปักหมุดอยู่ตอนนี้มาเก็บเป็น source_message_id ด้วย
+                # ไม่งั้น pinned-poll จะไม่รู้ว่าข้อความนี้ถูกจัดการแล้ว แล้วดันเวลากลับไปข้างหน้าเหมือนเดิม
+                pinned_msg_id = None
+                try:
+                    if checkin_group_id:
+                        async for m in client.iter_messages(
+                            checkin_group_id, limit=1, filter=InputMessagesFilterPinned()
+                        ):
+                            pinned_msg_id = m.id
+                            break
+                except Exception:
+                    pass
+
                 def _apply():
                     with db(commit=True) as cur:
                         cur.execute("SELECT announced_at FROM round_status WHERE round_label=%s", (round_label,))
@@ -2420,15 +2433,18 @@ if __name__ == "__main__":
                         before = row["announced_at"] if row else None
                         cur.execute(
                             """
-                            INSERT INTO round_status (round_label, announced_at) VALUES (%s, %s)
-                            ON CONFLICT (round_label) DO UPDATE SET announced_at = EXCLUDED.announced_at
+                            INSERT INTO round_status (round_label, announced_at, source_message_id) VALUES (%s, %s, %s)
+                            ON CONFLICT (round_label) DO UPDATE
+                                SET announced_at = EXCLUDED.announced_at,
+                                    source_message_id = EXCLUDED.source_message_id
                             """,
-                            (round_label, new_dt),
+                            (round_label, new_dt, pinned_msg_id),
                         )
                         return before
 
                 before = await asyncio.to_thread(_apply)
                 request_refresh()
-                print(f"[fix-round-announced-at] {round_label}: announced_at {before} -> {new_dt}")
+                print(f"[fix-round-announced-at] {round_label}: announced_at {before} -> {new_dt} "
+                      f"(source_message_id -> {pinned_msg_id})")
             client.loop.create_task(_fix_round_announced_at())
         client.run_until_disconnected()
