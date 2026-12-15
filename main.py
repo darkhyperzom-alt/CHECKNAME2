@@ -2367,4 +2367,47 @@ if __name__ == "__main__":
                 request_refresh()
                 print(f"[backfill-status-gap] เสร็จแล้ว ({start_dt} ถึง {end_dt}) — เจอข้อความยืนยันที่ parse ได้ {found} รายการ, กู้คืนเข้า DB {applied} รายการ")
             client.loop.create_task(_backfill_status_gap())
+
+        if os.environ.get("FIX_ROUND_ANNOUNCED_AT"):
+            async def _fix_round_announced_at():
+                """รันครั้งเดียว — round_status.announced_at ปกติขยับไปข้างหน้าได้ทางเดียว (save_round_announcement
+                กันไม่ให้ค่าเก่ากว่าทับค่าใหม่กว่า) แต่ถ้าแอดมินแก้ไขข้อความประกาศเดิมซ้ำ (เช่นรอบเดียวกัน ไม่ใช่
+                รอบใหม่จริง) เวลาจะถูกดันไปข้างหน้าทั้งที่ไม่ควร ทำให้คนที่เช็คชื่อไปแล้วถูกต้องในช่วงก่อนหน้า
+                (checked_at < announced_at ใหม่) กลายเป็น "แดง" บนแดชบอร์ดทั้งที่ checkin_log ของเขาถูกต้องอยู่แล้ว
+                (ยืนยันเกิดจริง 15 ธ.ค. 2026: กะเช้ารอบที่ 1 ประกาศจริงครั้งเดียวตอน 09:03 แต่ข้อความเดิมถูกแก้ไข/
+                ตรวจพบซ้ำตอน 09:38 ดันเวลาไปข้างหน้า ทำให้คนที่เช็คชื่อ 09:03-09:38 (70+ คน) ขึ้นแดงหมด)
+                เครื่องมือนี้เซ็ต announced_at ตรงๆ ไม่มีเงื่อนไขกันเวลาถอยหลัง เพราะเป็นการแก้ไขค่าผิดโดยเจตนา
+                ตั้งค่า FIX_ROUND_ANNOUNCED_AT=<key>|<iso_time> โดย key คือ เช้า1/เช้า2/เช้า3/ดึก1/ดึก2/ดึก3
+                แล้วปิดกลับหลังรันเสร็จ"""
+                key_map = {
+                    "เช้า1": ROUND_LABELS[0], "เช้า2": ROUND_LABELS[1], "เช้า3": ROUND_LABELS[2],
+                    "ดึก1": ROUND_LABELS[3], "ดึก2": ROUND_LABELS[4], "ดึก3": ROUND_LABELS[5],
+                }
+                try:
+                    key, iso_time = os.environ["FIX_ROUND_ANNOUNCED_AT"].split("|")
+                    round_label = key_map[key.strip()]
+                    new_dt = datetime.fromisoformat(iso_time.strip()).replace(tzinfo=timezone.utc)
+                except Exception as e:
+                    print(f"[fix-round-announced-at] รูปแบบ FIX_ROUND_ANNOUNCED_AT ผิด "
+                          f"(ต้องเป็น <เช้า1/เช้า2/เช้า3/ดึก1/ดึก2/ดึก3>|<iso_time>): {e}")
+                    return
+
+                def _apply():
+                    with db(commit=True) as cur:
+                        cur.execute("SELECT announced_at FROM round_status WHERE round_label=%s", (round_label,))
+                        row = cur.fetchone()
+                        before = row["announced_at"] if row else None
+                        cur.execute(
+                            """
+                            INSERT INTO round_status (round_label, announced_at) VALUES (%s, %s)
+                            ON CONFLICT (round_label) DO UPDATE SET announced_at = EXCLUDED.announced_at
+                            """,
+                            (round_label, new_dt),
+                        )
+                        return before
+
+                before = await asyncio.to_thread(_apply)
+                request_refresh()
+                print(f"[fix-round-announced-at] {round_label}: announced_at {before} -> {new_dt}")
+            client.loop.create_task(_fix_round_announced_at())
         client.run_until_disconnected()
