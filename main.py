@@ -595,6 +595,11 @@ def init_db():
                 announced_at TIMESTAMPTZ
             )
         """)
+        # เก็บ id ของข้อความ Telegram ต้นทางที่ใช้ตั้งเวลาประกาศไว้ด้วย — กันปัญหาที่เจอจริง 15 ธ.ค. 2026:
+        # แอดมินแก้ไข (edit) ข้อความประกาศเดิมซ้ำในวันเดียวกัน (ไม่ได้ตั้งใจประกาศรอบใหม่จริงๆ) ทำให้
+        # edit_date ใหม่กว่าดันเวลา announced_at ไปข้างหน้า คนที่เช็คชื่อถูกต้องไปแล้วก่อนหน้าโดนมองว่า
+        # "ยังไม่เช็คชื่อ" (เทียบ checked_at >= announced_at ไม่ผ่าน) ทั้งที่ checkin_log ถูกต้องอยู่แล้ว
+        cur.execute("ALTER TABLE round_status ADD COLUMN IF NOT EXISTS source_message_id BIGINT")
         cur.execute("""
             CREATE TABLE IF NOT EXISTS checkin_log (
                 user_id TEXT,
@@ -670,20 +675,36 @@ def get_current_shift_rounds(now, override=None):
         return ROUND_LABELS[3], ROUND_LABELS[4], ROUND_LABELS[5]
 
 
-def save_round_announcement(round_label, now):
+def save_round_announcement(round_label, now, message_id=None):
     """บันทึกเวลาประกาศรอบ — กันข้อความประกาศเก่าที่มาถึงช้า (backlog หลัง reconnect) เขียนทับ
     เวลาประกาศจริงที่ใหม่กว่าที่บันทึกไว้แล้ว ไม่งั้น checkin_log ที่ผูกกับรอบนี้จะพลอยเพี้ยนตามไปด้วย
+
+    message_id (ถ้ามี) กันอีกเคสนึงที่เจอจริง 15 ธ.ค. 2026: แอดมินแก้ไข (edit) ข้อความประกาศเดิมซ้ำ
+    ในวันเดียวกัน (ข้อความเดิม แค่แก้ edit_date ใหม่กว่า ไม่ใช่ประกาศรอบใหม่จริงๆ) ถ้าไม่กัน จะดัน
+    announced_at ไปข้างหน้าทุกครั้งที่ตรวจพบ (ทุก 30 วิจาก pinned-poll ตราบใดที่ข้อความยังปักหมุดอยู่)
+    ทำให้คนที่เช็คชื่อถูกต้องไปแล้วก่อนหน้า (checked_at < announced_at ใหม่) กลายเป็น "ยังไม่เช็คชื่อ"
+    ทั้งที่ checkin_log ถูกต้องอยู่แล้ว — ถ้า message_id เดิม (ข้อความเดียวกันถูกตรวจพบซ้ำ) ให้ถือว่าไม่ใช่
+    การประกาศใหม่ ไม่ขยับเวลา ไม่ว่า edit_date จะใหม่กว่าแค่ไหนก็ตาม
     คืนค่า True ถ้าเพิ่ง insert/update จริง (ไว้ให้ pinned_announcement_poll_loop รู้ว่าควร log/refresh ไหม)"""
     with db(commit=True) as cur:
+        if message_id is not None:
+            cur.execute(
+                "SELECT source_message_id FROM round_status WHERE round_label = %s",
+                (round_label,),
+            )
+            row = cur.fetchone()
+            if row and row["source_message_id"] == message_id:
+                return False
         cur.execute(
             """
-            INSERT INTO round_status (round_label, announced_at)
-            VALUES (%s, %s)
+            INSERT INTO round_status (round_label, announced_at, source_message_id)
+            VALUES (%s, %s, %s)
             ON CONFLICT (round_label) DO UPDATE
-                SET announced_at = EXCLUDED.announced_at
+                SET announced_at = EXCLUDED.announced_at,
+                    source_message_id = EXCLUDED.source_message_id
                 WHERE EXCLUDED.announced_at > round_status.announced_at
             """,
-            (round_label, now),
+            (round_label, now, message_id),
         )
         return cur.rowcount > 0
 
@@ -708,7 +729,7 @@ async def pinned_announcement_poll_loop():
                 when = msg.edit_date or msg.date
                 label = detect_round_label(text, when)
                 if label:
-                    changed = await asyncio.to_thread(save_round_announcement, label, when)
+                    changed = await asyncio.to_thread(save_round_announcement, label, when, msg.id)
                     if changed:
                         request_refresh()
                         print(f"[pinned-poll] เจอประกาศรอบใหม่จากข้อความปักหมุด (เผื่อ event หลักพลาดไป): {label}")
@@ -962,7 +983,7 @@ async def process_event(event):
         round_label = detect_round_label(text, when)
 
         if round_label:
-            await asyncio.to_thread(save_round_announcement, round_label, when)
+            await asyncio.to_thread(save_round_announcement, round_label, when, event.message.id)
             request_refresh()
             print(f"[{stamp}] ประกาศรอบใหม่: {round_label}{lag_note}")
         else:
