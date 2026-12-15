@@ -2466,4 +2466,30 @@ if __name__ == "__main__":
                 except Exception as e:
                     print(f"[active-sessions] error: {type(e).__name__}: {e}")
             client.loop.create_task(_dump_active_sessions())
+
+        if os.environ.get("KICK_OTHER_SESSIONS"):
+            async def _kick_other_sessions():
+                """ตัดการเชื่อมต่อ session อื่นทั้งหมดที่ล็อกอินบัญชีเดียวกับบอทอยู่ ยกเว้น session
+                ปัจจุบันที่บอทใช้งานอยู่ — ใช้ครั้งเดียวหลังพบว่ามีเครื่องอื่นรันโค้ดเดียวกันนี้แล้วใช้
+                TG_SESSION ซ้อนกัน จนเกิด AuthKeyDuplicatedError เมื่อ 15 ธ.ค. 2026 ไม่กระทบ session
+                ปัจจุบันที่กำลังรันอยู่นี้เลย (ข้าม current ไว้เสมอ)"""
+                from telethon.tl.functions.account import GetAuthorizationsRequest, ResetAuthorizationRequest
+                try:
+                    result = await client(GetAuthorizationsRequest())
+                    kicked = 0
+                    for a in result.authorizations:
+                        if a.current:
+                            continue
+                        try:
+                            await client(ResetAuthorizationRequest(hash=a.hash))
+                            kicked += 1
+                            print(f"[kick-other-sessions] เตะ device={a.device_model!r} app={a.app_name} "
+                                  f"ประเทศ={a.country} ออกแล้ว")
+                        except Exception as e:
+                            print(f"[kick-other-sessions] เตะ device={a.device_model!r} ไม่สำเร็จ: "
+                                  f"{type(e).__name__}: {e}")
+                    print(f"[kick-other-sessions] เสร็จสิ้น เตะออกทั้งหมด {kicked} session")
+                except Exception as e:
+                    print(f"[kick-other-sessions] error: {type(e).__name__}: {e}")
+            client.loop.create_task(_kick_other_sessions())
         client.run_until_disconnected()
