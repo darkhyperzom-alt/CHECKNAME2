@@ -1131,6 +1131,7 @@ def api_login():
     session.clear()
     session["user_id"] = user["id"]
     session["username"] = user["username"]
+    session["display_name"] = user["display_name"]
     session["is_admin"] = user["is_admin"]
     session.permanent = remember
     return jsonify({"ok": True, "is_admin": user["is_admin"]})
@@ -1248,6 +1249,24 @@ def api_admin_set_admin():
         if cur.rowcount == 0:
             return jsonify({"error": "ไม่พบผู้ใช้นี้"}), 404
     return jsonify({"ok": True})
+
+
+@app.route("/api/admin/active-viewers")
+def api_admin_active_viewers():
+    """คนที่ล็อกอินแล้วกำลังเปิดหน้าแดชบอร์ด/พรีวิวอยู่ตอนนี้จริง (อ่านจาก SSE connection ที่เปิดค้างไว้
+    ใน _viewer_identity — ไม่ใช่แค่จำนวนรวมแบบ badge 'กำลังชมอยู่' เฉยๆ)"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    with _snapshot_cv:
+        total = len(_viewers)
+        identities = list(_viewer_identity.values())
+
+    grouped = {}
+    for username, display_name in identities:
+        g = grouped.setdefault(username, {"username": username, "display_name": display_name, "devices": 0})
+        g["devices"] += 1
+    viewers = sorted(grouped.values(), key=lambda v: v["display_name"])
+    return jsonify({"viewers": viewers, "anonymous_count": max(0, total - len(identities))})
 
 
 @app.route("/api/shift-calendar", methods=["GET"])
@@ -2165,11 +2184,18 @@ _VIEWER_ID_RE = re.compile(r"[A-Za-z0-9_-]{6,40}")
 _viewers = defaultdict(int)  # {viewer_id: จำนวนการเชื่อมต่อของคนนั้นที่เปิดอยู่}
 _viewers_version = 0
 
+# คนที่ล็อกอินแล้ว (ไม่ใช่หน้าพรีวิว/ไม่ได้ล็อกอิน) กำลังเปิดหน้านี้อยู่ตอนไหน — ให้แอดมินดูได้ว่า
+# "ใครกำลังชมอยู่" ไม่ใช่แค่ตัวเลขรวมเหมือน _viewers เฉยๆ — เก็บคู่กับ viewer_id เดียวกับข้างบน
+# (1 browser = 1 viewer_id = 1 คน ต่อให้เปิดหลายแท็บ) ตอน leave เลยแค่ pop ทิ้งตาม viewer_id พอ
+_viewer_identity = {}  # {viewer_id: (username, display_name)}
 
-def _viewer_join(viewer_id):
+
+def _viewer_join(viewer_id, username=None, display_name=None):
     global _viewers_version
     with _snapshot_cv:
         _viewers[viewer_id] += 1
+        if username:
+            _viewer_identity[viewer_id] = (username, display_name or username)
         if _viewers[viewer_id] == 1:
             _viewers_version += 1
             _snapshot_cv.notify_all()
@@ -2181,6 +2207,7 @@ def _viewer_leave(viewer_id):
         _viewers[viewer_id] -= 1
         if _viewers[viewer_id] <= 0:
             del _viewers[viewer_id]
+            _viewer_identity.pop(viewer_id, None)
             _viewers_version += 1
             _snapshot_cv.notify_all()
 
@@ -2262,6 +2289,8 @@ def api_stream():
     viewer_id = request.args.get("vid", "")
     if not _VIEWER_ID_RE.fullmatch(viewer_id):
         viewer_id = "c-" + os.urandom(8).hex()  # ไม่มีรหัสที่ใช้ได้ = นับเป็น 1 คนต่อ 1 การเชื่อมต่อ
+    viewer_username = session.get("username")
+    viewer_display_name = session.get("display_name")
 
     # payload ~150KB ต่อคนต่อครั้ง ส่งดิบๆ ให้คนเปิดหน้าค้างไว้หลายสิบคนพร้อมกันคือ egress พุ่งทันที
     # gzip ผ่าน stream ได้เพราะ SSE เป็น text stream อยู่แล้ว ใช้ Z_SYNC_FLUSH ทุก chunk กันฝั่งรับ
@@ -2277,7 +2306,7 @@ def api_stream():
 
         with _subs_lock:
             _subs[shift_override] += 1
-        _viewer_join(viewer_id)
+        _viewer_join(viewer_id, viewer_username, viewer_display_name)
         request_refresh()  # สร้าง payload ของกะนี้ทันทีถ้ายังไม่มีใน cache
 
         last_version = -1

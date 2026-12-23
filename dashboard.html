@@ -83,6 +83,8 @@
   .live .dot { width:6px; height:6px; border-radius:50%; background:currentColor; animation:livePulse 1.5s ease infinite; }
   .viewers { display:inline-flex; align-items:center; gap:5px; background:rgba(130,140,255,.10); border:1px solid rgba(130,140,255,.28); color:#b3bbff; font-size:11px; padding:3px 10px; border-radius:999px; white-space:nowrap; }
   .viewers b { font-weight:700; color:#fff; }
+  .viewers.clickable { cursor:pointer; transition:background .15s ease; }
+  .viewers.clickable:hover { background:rgba(130,140,255,.2); }
   .header-right { display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; flex-basis:100%; justify-content:space-between; }
   .shift-seg { display:flex; gap:6px; flex-wrap:wrap; }
   .shift-btn { font-size:12px; padding:7px 14px; border-radius:999px; color:var(--muted); cursor:pointer; border:1px solid var(--border); background:var(--panel3); font-family:inherit; font-weight:600; transition:all 0.15s ease; }
@@ -593,6 +595,10 @@ document.addEventListener("click",()=>{ document.getElementById("user-menu-dropd
       document.getElementById("pending-badge-btn").style.display="";
       refreshPendingBadge();
       setInterval(refreshPendingBadge,30000);
+      const vb=document.getElementById("viewers-badge");
+      vb.classList.add("clickable");
+      vb.title="คลิกเพื่อดูว่าใครกำลังชมอยู่ตอนนี้";
+      vb.addEventListener("click",openViewersModal);
       if(latestData) renderData(latestData);
     }
   }catch(e){}
@@ -644,6 +650,38 @@ function openActivityModal(activity){
   fetchAndRenderActivityModal(activity);
   if(detailRefreshTimer) clearInterval(detailRefreshTimer);
   detailRefreshTimer=setInterval(()=>fetchAndRenderActivityModal(activity),5000);
+}
+
+// แอดมินดูได้ว่าใครกำลังเปิดหน้าแดชบอร์ด/พรีวิวอยู่ตอนนี้จริง (ไม่ใช่แค่ตัวเลขรวมใน viewers-badge)
+async function fetchAndRenderViewersModal(){
+  try{
+    const res=await fetch("/api/admin/active-viewers");
+    if(!res.ok) return;
+    const data=await res.json();
+    const viewers=data.viewers||[];
+    const body=document.getElementById("detail-modal-body");
+    const rows=viewers.map(v=>`
+      <div class="modal-row">
+        <span style="flex:1;">${esc(v.display_name)} <span style="color:var(--muted);font-size:11.5px;">(${esc(v.username)})</span></span>
+        <span style="color:var(--muted);font-size:12px;">${v.devices>1?v.devices+" เครื่อง":""}</span>
+      </div>`).join("");
+    const anonRow=data.anonymous_count>0 ? `
+      <div class="modal-row">
+        <span style="flex:1;color:var(--muted);">ไม่ระบุตัวตน (พรีวิว/ยังไม่ได้ล็อกอิน)</span>
+        <span style="color:var(--muted);font-size:12px;">${data.anonymous_count} คน</span>
+      </div>` : "";
+    body.innerHTML=(rows+anonRow) || `<div class="modal-empty">ไม่มีใครเปิดหน้านี้อยู่ตอนนี้</div>`;
+  }catch(e){ console.error("โหลดรายชื่อคนที่กำลังชมไม่สำเร็จ",e); }
+}
+
+function openViewersModal(){
+  detailModalKind="viewers";
+  document.getElementById("detail-modal-backdrop").hidden=false;
+  document.getElementById("detail-modal-title").textContent="กำลังชมอยู่ตอนนี้";
+  document.getElementById("detail-modal-body").innerHTML=`<div class="modal-empty">กำลังโหลด...</div>`;
+  fetchAndRenderViewersModal();
+  if(detailRefreshTimer) clearInterval(detailRefreshTimer);
+  detailRefreshTimer=setInterval(fetchAndRenderViewersModal,5000);
 }
 
 document.getElementById("summary").addEventListener("click",(e)=>{
