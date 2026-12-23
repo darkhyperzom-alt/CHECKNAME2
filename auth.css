@@ -54,10 +54,36 @@ body {
   display: flex; align-items: center; justify-content: center; margin: 0 auto 18px;
   animation: logoPulse 2.6s ease-in-out infinite;
 }
-.logo i { font-size: 22px; color: #fff; }
+.logo i, .logo svg { font-size: 22px; width: 22px; height: 22px; color: #fff; display: block; }
 @keyframes logoPulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(99,102,241,.35); }
   50% { box-shadow: 0 0 0 9px rgba(99,102,241,0); }
+}
+
+/* การ์ดเครื่องหมายถูก ขึ้นทับหน้า login ตอนเข้าสู่ระบบสำเร็จ ก่อนพาไปแดชบอร์ด */
+.success-overlay {
+  position: absolute; inset: 0;
+  background: rgba(21,21,26,.92);
+  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  border-radius: var(--radius);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px;
+  opacity: 0; pointer-events: none;
+  z-index: 5;
+}
+.success-overlay.show { opacity: 1; pointer-events: auto; transition: opacity .2s ease; }
+.success-overlay .check-circle {
+  width: 56px; height: 56px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  display: flex; align-items: center; justify-content: center;
+  transform: scale(0);
+}
+.success-overlay.show .check-circle { animation: checkPop .45s cubic-bezier(.34,1.56,.64,1) forwards; }
+.success-overlay .check-circle svg { width: 28px; height: 28px; display: block; }
+.success-overlay p { margin: 0; font-size: 13.5px; color: var(--muted); font-weight: 600; }
+@keyframes checkPop { 0% { transform: scale(0); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .success-overlay.show .check-circle { animation: none; transform: scale(1); }
 }
 
 h1 {

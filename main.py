@@ -231,7 +231,7 @@ if CORS_ORIGINS:
 
 # หน้า/endpoint ที่ต้องเข้าถึงได้โดยไม่ต้องล็อกอิน (หน้าล็อกอินเอง + สมัครสมาชิก)
 _PUBLIC_PATHS = {
-    "/login", "/register", "/api/login", "/api/register", "/auth.css",
+    "/login", "/register", "/api/login", "/api/register", "/auth.css", "/favicon.svg",
     "/preview", "/api/preview-status", "/api/preview-stream",
 }
 
@@ -1116,6 +1116,11 @@ def serve_register():
 def serve_auth_css():
     """สไตล์ชีตที่ใช้ร่วมกันของหน้าล็อกอิน/สมัครสมาชิก (แยกออกมาจาก inline <style> เดิมที่ซ้ำกันทั้ง 2 ไฟล์)"""
     return send_from_directory(BASE_DIR, "auth.css")
+
+
+@app.route("/favicon.svg")
+def serve_favicon():
+    return send_from_directory(BASE_DIR, "favicon.svg")
 
 
 @app.route("/api/login", methods=["POST"])
