@@ -1,0 +1,131 @@
+:root {
+  --bg: #0f0f14;
+  --panel: #15151a;
+  --panel3: #1d1d26;
+  --border: #2a2a35;
+  --text: #e6e6e6;
+  --muted: #9a9aa8;
+  --accent: #6366f1;
+  --accent2: #8b7bf7;
+  --pink: #ec4899;
+  --d: #4caf6e;
+  --radius: 16px;
+}
+* { box-sizing: border-box; }
+
+body {
+  font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", Tahoma, "Leelawadee UI", sans-serif;
+  background: var(--bg);
+  margin: 0; min-height: 100vh;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text);
+  padding: 24px;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ก้อนแสงลอยเบาๆ ด้านหลังการ์ด — ให้ความรู้สึกมีชีวิตแทนพื้นหลัง gradient นิ่งๆ แบบเดิม */
+.bg-orb { position: fixed; border-radius: 50%; filter: blur(70px); pointer-events: none; z-index: 0; }
+.bg-orb.o1 { width: 420px; height: 420px; background: rgba(99,102,241,.35); top: -140px; left: -120px; animation: floatA 16s ease-in-out infinite; }
+.bg-orb.o2 { width: 380px; height: 380px; background: rgba(236,72,153,.28); bottom: -140px; right: -100px; animation: floatB 18s ease-in-out infinite; }
+.bg-orb.o3 { width: 320px; height: 320px; background: rgba(34,211,238,.12); top: 40%; left: 60%; animation: floatA 20s ease-in-out infinite reverse; }
+@keyframes floatA { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(30px,-36px) scale(1.1); } }
+@keyframes floatB { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(-26px,30px) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) {
+  .bg-orb { animation: none !important; }
+}
+
+.card {
+  position: relative; z-index: 1;
+  width: min(380px, 100%);
+  background: rgba(21,21,26,.78);
+  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 32px 28px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.02) inset;
+  animation: cardIn .5s cubic-bezier(.16,1,.3,1);
+}
+@keyframes cardIn { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+.logo {
+  width: 48px; height: 48px; border-radius: 14px;
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  display: flex; align-items: center; justify-content: center; margin: 0 auto 18px;
+  animation: logoPulse 2.6s ease-in-out infinite;
+}
+.logo i { font-size: 22px; color: #fff; }
+@keyframes logoPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(99,102,241,.35); }
+  50% { box-shadow: 0 0 0 9px rgba(99,102,241,0); }
+}
+
+h1 {
+  font-size: 19px; font-weight: 800; text-align: center; margin: 0 0 4px; color: #fff;
+  background: linear-gradient(135deg, #fff, #cfcdfb);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.sub { font-size: 12.5px; color: var(--muted); text-align: center; margin: 0 0 26px; }
+
+label { font-size: 12px; color: var(--muted); font-weight: 600; display: block; margin-bottom: 6px; }
+.field { margin-bottom: 16px; }
+
+.input-wrap { position: relative; }
+.input-wrap > i {
+  position: absolute; left: 13px; top: 50%; transform: translateY(-50%);
+  color: var(--muted); font-size: 15px; pointer-events: none; transition: color .15s ease;
+}
+.input-wrap:focus-within > i { color: var(--accent2); }
+
+input[type=text], input[type=password] {
+  width: 100%; padding: 11px 14px 11px 38px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--panel3); color: var(--text); font-family: inherit; font-size: 14px; outline: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+input.has-toggle { padding-right: 38px; }
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,.16); }
+
+.toggle-pw {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; transition: color .15s ease, background .15s ease;
+}
+.toggle-pw:hover { color: var(--text); background: rgba(255,255,255,.06); }
+
+.hint { font-size: 11px; color: var(--muted); margin-top: 5px; }
+
+.remember { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 20px; cursor: pointer; user-select: none; }
+.remember input { width: 15px; height: 15px; accent-color: var(--accent); }
+
+button[type=submit] {
+  width: 100%; padding: 13px; border-radius: 10px; border: none; cursor: pointer;
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  background-size: 160% 160%; background-position: 0% 0%;
+  color: #fff; font-weight: 700; font-size: 14px; font-family: inherit;
+  box-shadow: 0 8px 20px rgba(99,102,241,.28);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  transition: background-position .3s ease, box-shadow .2s ease, transform .15s ease, opacity .15s ease;
+}
+button[type=submit]:hover { background-position: 100% 100%; box-shadow: 0 10px 26px rgba(99,102,241,.4); transform: translateY(-1px); }
+button[type=submit]:active { transform: translateY(0); }
+button[type=submit]:disabled { opacity: .62; cursor: not-allowed; transform: none; box-shadow: none; }
+
+.spin { display: inline-block; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.error {
+  background: rgba(229,115,115,.1); border: 1px solid rgba(229,115,115,.3); color: #ff9d9d;
+  font-size: 12.5px; padding: 9px 12px; border-radius: 8px; margin-bottom: 16px; display: none;
+  animation: errIn .22s ease;
+}
+@keyframes errIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+
+.foot { text-align: center; margin-top: 20px; font-size: 12.5px; color: var(--muted); }
+.foot a { color: var(--accent2); text-decoration: none; font-weight: 600; }
+.foot a:hover { text-decoration: underline; }
+
+.success { text-align: center; }
+.success i { font-size: 42px; color: var(--d); margin-bottom: 14px; display: inline-block; animation: popIn .5s cubic-bezier(.34,1.56,.64,1); }
+.success p { font-size: 13.5px; color: var(--muted); line-height: 1.6; }
+@keyframes popIn { 0% { transform: scale(.5); opacity: 0; } 70% { transform: scale(1.1); } 100% { transform: scale(1); opacity: 1; } }

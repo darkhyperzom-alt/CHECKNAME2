@@ -6,64 +6,12 @@
 <title>สมัครสมาชิก — สถานะพนักงาน</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap">
-<style>
-  :root {
-    --bg: #0f0f14;
-    --panel: #15151a;
-    --panel3: #1d1d26;
-    --border: #2a2a35;
-    --text: #e6e6e6;
-    --muted: #9a9aa8;
-    --accent: #6366f1;
-    --accent2: #8b7bf7;
-    --pink: #ec4899;
-    --d: #4caf6e;
-    --radius: 16px;
-  }
-  * { box-sizing: border-box; }
-  body {
-    font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", Tahoma, "Leelawadee UI", sans-serif;
-    background:
-      radial-gradient(circle at 10% -10%, rgba(124,58,237,.18), transparent 40%),
-      radial-gradient(circle at 100% 0%, rgba(236,72,153,.11), transparent 38%),
-      radial-gradient(circle at 50% 100%, rgba(34,211,238,.05), transparent 45%),
-      var(--bg);
-    background-attachment: fixed;
-    margin: 0; min-height: 100vh;
-    display: flex; align-items: center; justify-content: center;
-    color: var(--text);
-    padding: 24px;
-  }
-  .card { width: min(380px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 32px 28px; box-shadow: 0 24px 60px rgba(0,0,0,.4); }
-  .logo { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, var(--accent), var(--pink)); display: flex; align-items: center; justify-content: center; margin: 0 auto 18px; }
-  .logo i { font-size: 22px; color: #fff; }
-  h1 { font-size: 18px; text-align: center; margin: 0 0 4px; color: #fff; }
-  .sub { font-size: 12.5px; color: var(--muted); text-align: center; margin: 0 0 24px; }
-  label { font-size: 12px; color: var(--muted); font-weight: 600; display: block; margin-bottom: 6px; }
-  .field { margin-bottom: 16px; }
-  input[type=text], input[type=password] {
-    width: 100%; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border);
-    background: var(--panel3); color: var(--text); font-family: inherit; font-size: 14px; outline: none;
-  }
-  input:focus { border-color: var(--accent); }
-  .hint { font-size: 11px; color: var(--muted); margin-top: 5px; }
-  button[type=submit] {
-    width: 100%; padding: 12px; border-radius: 10px; border: none; cursor: pointer;
-    background: linear-gradient(135deg, var(--accent), #8258e5); color: #fff; font-weight: 700; font-size: 14px; font-family: inherit;
-    transition: opacity .15s ease;
-  }
-  button[type=submit]:hover { opacity: .9; }
-  button[type=submit]:disabled { opacity: .5; cursor: not-allowed; }
-  .error { background: rgba(229,115,115,.1); border: 1px solid rgba(229,115,115,.3); color: #ff9d9d; font-size: 12.5px; padding: 9px 12px; border-radius: 8px; margin-bottom: 16px; display: none; }
-  .success { text-align: center; }
-  .success i { font-size: 40px; color: var(--d); margin-bottom: 14px; display: inline-block; }
-  .success p { font-size: 13.5px; color: var(--muted); line-height: 1.6; }
-  .foot { text-align: center; margin-top: 20px; font-size: 12.5px; color: var(--muted); }
-  .foot a { color: var(--accent2); text-decoration: none; font-weight: 600; }
-  .foot a:hover { text-decoration: underline; }
-</style>
+<link rel="stylesheet" href="/auth.css">
 </head>
 <body>
+<div class="bg-orb o1" aria-hidden="true"></div>
+<div class="bg-orb o2" aria-hidden="true"></div>
+<div class="bg-orb o3" aria-hidden="true"></div>
 <div class="card" id="card">
   <div class="logo"><i class="ti ti-clipboard-list" aria-hidden="true"></i></div>
   <h1>สมัครสมาชิก</h1>
@@ -72,18 +20,28 @@
   <form id="register-form">
     <div class="field">
       <label for="username">ชื่อผู้ใช้ (สำหรับล็อกอิน)</label>
-      <input type="text" id="username" autocomplete="username" required>
+      <div class="input-wrap">
+        <i class="ti ti-user" aria-hidden="true"></i>
+        <input type="text" id="username" autocomplete="username" required>
+      </div>
     </div>
     <div class="field">
       <label for="password">รหัสผ่าน</label>
-      <input type="password" id="password" autocomplete="new-password" required>
+      <div class="input-wrap">
+        <i class="ti ti-lock" aria-hidden="true"></i>
+        <input type="password" id="password" class="has-toggle" autocomplete="new-password" required>
+        <button type="button" class="toggle-pw" id="toggle-pw" tabindex="-1" aria-label="แสดง/ซ่อนรหัสผ่าน"><i class="ti ti-eye" aria-hidden="true"></i></button>
+      </div>
     </div>
     <div class="field">
       <label for="display_name">ชื่อในที่ทำงาน</label>
-      <input type="text" id="display_name" autocomplete="off" required>
+      <div class="input-wrap">
+        <i class="ti ti-id-badge-2" aria-hidden="true"></i>
+        <input type="text" id="display_name" autocomplete="off" required>
+      </div>
       <div class="hint">ใส่ชื่อ/ชื่อเล่นที่ใช้เรียกในทีม เพื่อให้แอดมินรู้ว่าเป็นใครตอนอนุมัติ</div>
     </div>
-    <button type="submit" id="submit-btn">ส่งคำขอสมัคร</button>
+    <button type="submit" id="submit-btn"><i class="ti ti-send" aria-hidden="true"></i> <span>ส่งคำขอสมัคร</span></button>
   </form>
   <div class="foot">มีบัญชีอยู่แล้ว? <a href="/login">เข้าสู่ระบบ</a></div>
 </div>
@@ -95,12 +53,20 @@
   }catch(e){}
 })();
 
+document.getElementById("toggle-pw").addEventListener("click",()=>{
+  const inp=document.getElementById("password");
+  const icon=document.querySelector("#toggle-pw i");
+  const show=inp.type==="password";
+  inp.type=show?"text":"password";
+  icon.className=show?"ti ti-eye-off":"ti ti-eye";
+});
+
 document.getElementById("register-form").addEventListener("submit", async (e)=>{
   e.preventDefault();
   const errBox=document.getElementById("error-box");
   errBox.style.display="none";
   const btn=document.getElementById("submit-btn");
-  btn.disabled=true; btn.textContent="กำลังส่งคำขอ...";
+  btn.disabled=true; btn.innerHTML='<i class="ti ti-loader-2 spin" aria-hidden="true"></i> <span>กำลังส่งคำขอ...</span>';
   try{
     const res=await fetch("/api/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
       username: document.getElementById("username").value.trim(),
@@ -125,7 +91,7 @@ document.getElementById("register-form").addEventListener("submit", async (e)=>{
     errBox.textContent="เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง";
     errBox.style.display="block";
   }
-  btn.disabled=false; btn.textContent="ส่งคำขอสมัคร";
+  btn.disabled=false; btn.innerHTML='<i class="ti ti-send" aria-hidden="true"></i> <span>ส่งคำขอสมัคร</span>';
 });
 </script>
 </body>
