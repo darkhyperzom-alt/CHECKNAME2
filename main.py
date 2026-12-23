@@ -2573,6 +2573,91 @@ if __name__ == "__main__":
                       f"น่าจะเป็นการเช็คชื่อ {candidates} รายการ, ข้ามเพราะไม่เข้าเงื่อนไข {skipped} รายการ")
             client.loop.create_task(_dump_checkin_gap())
 
+        if os.environ.get("BACKFILL_CHECKIN_GAP") and checkin_group_id:
+            async def _backfill_checkin_gap():
+                """รันครั้งเดียว (เขียน DB จริง) — คู่กับ DUMP_CHECKIN_GAP ด้านบน: ไล่ข้อความจริงในกลุ่ม
+                เช็คชื่อช่วงที่บอทต่อ Telegram ไม่ติด (เจอจริง 23 ธ.ค. 2026 11:11-11:26 UTC จาก
+                AuthKeyDuplicatedError — พลาดเช็คชื่อรอบที่ 3 ไปเกินร้อยคน) แล้วเรียก save_checkin()
+                ตัวเดียวกับที่ live handler ใช้ปกติให้กับทุกข้อความที่น่าจะเป็นการเช็คชื่อจริง (เลือกรอบจาก
+                round_status ที่ประกาศล่าสุด ณ เวลาข้อความนั้นเอง ไม่ได้เดาว่าเป็นรอบที่เท่าไหร่) ปลอดภัย
+                จากการกู้ซ้ำซ้อน เพราะ save_checkin() UPSERT ด้วย ON CONFLICT (user_id, round_label) อยู่แล้ว
+                ตั้งค่า BACKFILL_CHECKIN_GAP=<start_iso>,<end_iso> (UTC) แล้วปิดกลับหลังรันเสร็จ"""
+                try:
+                    start_s, end_s = os.environ["BACKFILL_CHECKIN_GAP"].split(",")
+                    start_dt = datetime.fromisoformat(start_s.strip()).replace(tzinfo=timezone.utc)
+                    end_dt = datetime.fromisoformat(end_s.strip()).replace(tzinfo=timezone.utc)
+                except Exception as e:
+                    print(f"[backfill-checkin-gap] รูปแบบ BACKFILL_CHECKIN_GAP ผิด (ต้องเป็น start,end แบบ ISO): {e}")
+                    return
+
+                def _round_and_exists(uid, now):
+                    period_start = get_period_start(now)
+                    with db() as cur:
+                        cur.execute(
+                            "SELECT round_label FROM round_status WHERE announced_at >= %s "
+                            "ORDER BY announced_at DESC LIMIT 1",
+                            (period_start,),
+                        )
+                        row = cur.fetchone()
+                        if not row:
+                            return None, False
+                        current_round = row["round_label"]
+                        cur.execute(
+                            "SELECT 1 FROM checkin_log WHERE user_id=%s AND round_label=%s",
+                            (uid, current_round),
+                        )
+                        return current_round, bool(cur.fetchone())
+
+                found = applied = 0
+                try:
+                    async for msg in client.iter_messages(checkin_group_id, offset_date=end_dt + timedelta(minutes=2)):
+                        when = msg.edit_date or msg.date
+                        if when is None:
+                            continue
+                        if when.tzinfo is None:
+                            when = when.replace(tzinfo=timezone.utc)
+                        if when > end_dt:
+                            continue
+                        if when < start_dt:
+                            break
+
+                        raw = msg.raw_text or msg.text or ""
+                        if detect_round_label(raw, when):
+                            continue  # ข้อความประกาศรอบ ไม่ใช่การเช็คชื่อ
+
+                        has_photo = bool(msg.photo or msg.media)
+                        if not has_photo and not raw.strip():
+                            continue
+                        if raw.startswith("/"):
+                            continue
+                        if not has_photo and len(raw) > CHECKIN_MAX_LEN:
+                            continue
+                        try:
+                            sender = await msg.get_sender()
+                            if getattr(sender, "bot", False):
+                                continue
+                        except Exception:
+                            sender = None
+
+                        found += 1
+                        uid = str(msg.sender_id)
+                        display_name = (getattr(sender, "first_name", "") or "") if sender else ""
+                        if display_name and not EXCLUDED_SUFFIX_RE.search(display_name):
+                            await asyncio.to_thread(ensure_known_user, display_name, uid, when)
+
+                        current_round, already = await asyncio.to_thread(_round_and_exists, uid, when)
+                        await asyncio.to_thread(save_checkin, uid, when)
+                        if not already:
+                            applied += 1
+                        print(f"[backfill-checkin-gap] {when} user_id={uid} name={display_name!r} "
+                              f"-> {current_round} ({'กู้คืนแล้ว' if not already else 'มีอยู่แล้ว'})")
+                except Exception as e:
+                    print(f"[backfill-checkin-gap] error: {type(e).__name__}: {e}")
+                request_refresh()
+                print(f"[backfill-checkin-gap] เสร็จแล้ว ({start_dt} ถึง {end_dt}) — เจอข้อความที่น่าจะเป็นการเช็คชื่อ "
+                      f"{found} รายการ, กู้คืนเข้า DB {applied} รายการ")
+            client.loop.create_task(_backfill_checkin_gap())
+
         if os.environ.get("BACKFILL_STATUS_GAP") and group_id:
             async def _backfill_status_gap():
                 """รันครั้งเดียว — กู้ข้อความยืนยันสถานะ (กลุ่มหลัก TG_GROUP_ID: กดไปไหน/กลับที่นั่ง) ที่หลุด
