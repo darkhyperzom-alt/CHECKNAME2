@@ -2291,6 +2291,27 @@ def run_flask():
 if __name__ == "__main__":
     init_db()
 
+    # รันครั้งเดียว — สร้าง/บังคับรีเซ็ตบัญชีแอดมินใน dashboard_users ให้ตรงกับที่ตั้งไว้
+    # (ใช้ตอน bootstrap อัตโนมัติจาก DASH_USER/DASH_PASS ไม่ติด หรือรหัสผ่านไม่ตรงกับที่คาดไว้)
+    # ตั้งค่า BOOTSTRAP_ADMIN=<username>|<password> แล้วปิดกลับหลังรันเสร็จ
+    if os.environ.get("BOOTSTRAP_ADMIN"):
+        try:
+            _bu, _bp = os.environ["BOOTSTRAP_ADMIN"].split("|", 1)
+        except Exception as e:
+            print(f"[bootstrap-admin] รูปแบบ BOOTSTRAP_ADMIN ผิด (ต้องเป็น <username>|<password>): {e}")
+        else:
+            with db(commit=True) as cur:
+                cur.execute(
+                    """
+                    INSERT INTO dashboard_users (username, password_hash, display_name, status, is_admin)
+                    VALUES (%s, %s, %s, 'approved', TRUE)
+                    ON CONFLICT (username) DO UPDATE
+                        SET password_hash = EXCLUDED.password_hash, status = 'approved', is_admin = TRUE
+                    """,
+                    (_bu, generate_password_hash(_bp), "แอดมิน"),
+                )
+            print(f"[bootstrap-admin] สร้าง/อัปเดตบัญชีแอดมินแล้ว: {_bu}")
+
     flask_thread = threading.Thread(target=run_flask, daemon=True)
     flask_thread.start()
     print("API พร้อมใช้งานที่ http://localhost:5000/api/status")
