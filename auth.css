@@ -63,8 +63,10 @@ body {
 /* การ์ดเครื่องหมายถูก ขึ้นทับหน้า login ตอนเข้าสู่ระบบสำเร็จ ก่อนพาไปแดชบอร์ด */
 .success-overlay {
   position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(21,21,26,.92);
-  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  /* ไม่ใช้ backdrop-filter ตรงนี้ (ต่างจาก .card) — ซ้อน backdrop-filter สองชั้นเป็นที่รู้กันว่า
+     WebKit บางเวอร์ชัน (เช่น in-app browser ของ Telegram บน iOS) จะ render หลุดออกจากกรอบ
+     overflow:hidden ของ .card ไปเลย พื้นหลังทึบ .92 ก็กันเนื้อหาข้างหลังได้พอแล้วไม่ต้องเบลอซ้ำ */
+  background: rgba(15,15,19,.97);
   border-radius: var(--radius);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px;
