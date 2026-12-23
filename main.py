@@ -1216,6 +1216,40 @@ def api_admin_reject_user():
     return jsonify({"ok": True})
 
 
+@app.route("/api/admin/users")
+def api_admin_users():
+    """รายชื่อคนที่อนุมัติแล้วทั้งหมด (ไม่รวมคนรออนุมัติ) ให้แอดมินเลือกตั้ง/ถอดสิทธิ์แอดมินได้"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    with db() as cur:
+        cur.execute(
+            "SELECT id, username, display_name, is_admin FROM dashboard_users "
+            "WHERE status = 'approved' ORDER BY is_admin DESC, username"
+        )
+        rows = cur.fetchall()
+    return jsonify({"users": rows})
+
+
+@app.route("/api/admin/set-admin", methods=["POST"])
+def api_admin_set_admin():
+    """ตั้ง/ถอดสิทธิ์แอดมินให้คนที่อนุมัติแล้ว — ถอดสิทธิ์ตัวเองไม่ได้ กันหลุดออกจากระบบโดยไม่มีแอดมินเหลือ"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("id")
+    is_admin = bool(data.get("is_admin"))
+    if user_id == session.get("user_id") and not is_admin:
+        return jsonify({"error": "ถอดสิทธิ์แอดมินตัวเองไม่ได้"}), 400
+    with db(commit=True) as cur:
+        cur.execute(
+            "UPDATE dashboard_users SET is_admin = %s WHERE id = %s AND status = 'approved'",
+            (is_admin, user_id),
+        )
+        if cur.rowcount == 0:
+            return jsonify({"error": "ไม่พบผู้ใช้นี้"}), 404
+    return jsonify({"ok": True})
+
+
 @app.route("/api/shift-calendar", methods=["GET"])
 def get_shift_calendar():
     """ตารางกะรายวันของทั้งเดือน (D=เช้า, N=ดึก, X=หยุด) แยกตามหมวดหมู่ — เป็นตารางอ้างอิง
