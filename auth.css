@@ -60,35 +60,16 @@ body {
   50% { box-shadow: 0 0 0 9px rgba(99,102,241,0); }
 }
 
-/* การ์ดเครื่องหมายถูก ขึ้นทับหน้า login ตอนเข้าสู่ระบบสำเร็จ ก่อนพาไปแดชบอร์ด */
-.success-overlay {
-  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-  /* ไม่ใช้ backdrop-filter ตรงนี้ (ต่างจาก .card) — ซ้อน backdrop-filter สองชั้นเป็นที่รู้กันว่า
-     WebKit บางเวอร์ชัน (เช่น in-app browser ของ Telegram บน iOS) จะ render หลุดออกจากกรอบ
-     overflow:hidden ของ .card ไปเลย พื้นหลังทึบ .92 ก็กันเนื้อหาข้างหลังได้พอแล้วไม่ต้องเบลอซ้ำ */
-  background: rgba(15,15,19,.97);
-  border-radius: var(--radius);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px;
-  opacity: 0; pointer-events: none;
-  z-index: 5;
+/* ตอนเข้าสู่ระบบสำเร็จ ปุ่มเองแปลงร่างเป็นสีเขียว+ติ๊กถูกก่อนพาไปแดชบอร์ด แทนที่จะมีม่านซ้อนทับการ์ด
+   (ของเดิมที่ใช้ม่าน+backdrop-filter มีปัญหาหลุดกรอบใน WebKit บางเวอร์ชัน) */
+button[type=submit].success {
+  background: linear-gradient(135deg, #4caf6e, #36d17a);
+  box-shadow: 0 8px 20px rgba(76,175,110,.35);
 }
-.success-overlay.show { opacity: 1; pointer-events: auto; transition: opacity .2s ease; }
-.success-overlay .check-circle {
-  width: 56px; height: 56px; min-width: 56px; min-height: 56px; max-width: 56px; max-height: 56px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), var(--pink));
-  display: flex; align-items: center; justify-content: center;
-  overflow: hidden;
-  transform: scale(0);
-}
-.success-overlay.show .check-circle { animation: checkPop .45s cubic-bezier(.34,1.56,.64,1) forwards; }
-.success-overlay .check-circle svg { width: 28px; height: 28px; max-width: 28px; max-height: 28px; display: block; }
-.success-overlay p { margin: 0; font-size: 13.5px; color: var(--muted); font-weight: 600; }
-@keyframes checkPop { 0% { transform: scale(0); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+button[type=submit] svg.pop-in { animation: btnIconPop .35s cubic-bezier(.34,1.56,.64,1); }
+@keyframes btnIconPop { 0% { transform: scale(0); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .success-overlay.show .check-circle { animation: none; transform: scale(1); }
+  button[type=submit] svg.pop-in { animation: none; }
 }
 
 h1 {
@@ -136,7 +117,7 @@ button[type=submit] {
   color: #fff; font-weight: 700; font-size: 14px; font-family: inherit;
   box-shadow: 0 8px 20px rgba(99,102,241,.28);
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  transition: background-position .3s ease, box-shadow .2s ease, transform .15s ease, opacity .15s ease;
+  transition: background .25s ease, background-position .3s ease, box-shadow .2s ease, transform .15s ease, opacity .15s ease;
 }
 button[type=submit]:hover { background-position: 100% 100%; box-shadow: 0 10px 26px rgba(99,102,241,.4); transform: translateY(-1px); }
 button[type=submit]:active { transform: translateY(0); }

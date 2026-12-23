@@ -38,10 +38,6 @@
     <button type="submit" id="submit-btn"><i class="ti ti-login-2" aria-hidden="true"></i> <span>เข้าสู่ระบบ</span></button>
   </form>
   <div class="foot">ยังไม่มีบัญชี? <a href="/register">สมัครสมาชิก</a></div>
-  <div class="success-overlay" id="success-overlay">
-    <div class="check-circle"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <p>เข้าสู่ระบบสำเร็จ กำลังพาไป...</p>
-  </div>
 </div>
 <script>
 (async function(){
@@ -73,7 +69,8 @@ document.getElementById("login-form").addEventListener("submit", async (e)=>{
     })});
     const data=await res.json();
     if(res.ok && data.ok){
-      document.getElementById("success-overlay").classList.add("show");
+      btn.classList.add("success");
+      btn.innerHTML='<svg class="pop-in" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg> <span>สำเร็จ กำลังพาไป...</span>';
       setTimeout(()=>{ location.href="/"; }, 550);
       return;
     }
