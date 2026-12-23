@@ -253,10 +253,9 @@ def _require_admin_session():
 
 
 def _admin_code_ok():
-    """เช็ครหัสแอดมินสำหรับแก้ไข/ลบตารางกะรายเดือน — ถ้าไม่ได้ตั้ง SHIFT_ADMIN_CODE ไว้ ถือว่าเปิดให้แก้ไขได้เลย"""
-    if not SHIFT_ADMIN_CODE:
-        return True
-    return request.headers.get("X-Admin-Code", "") == SHIFT_ADMIN_CODE
+    """ต้องล็อกอินด้วยบัญชีแอดมิน (is_admin ใน dashboard_users) เท่านั้นถึงจะแก้ไข/ลบตารางกะได้
+    (เดิมเช็คแค่ SHIFT_ADMIN_CODE แยกต่างหาก — เปลี่ยนมาผูกกับระบบล็อกอิน/สิทธิ์แอดมินแทนแล้ว)"""
+    return _require_admin_session()
 
 
 # ===== ส่วนฐานข้อมูล (PostgreSQL) =====
@@ -1419,6 +1418,8 @@ def delete_shift_calendar_person(username):
 
 @app.route("/api/manual-checkin", methods=["POST"])
 def manual_checkin():
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
     data = request.get_json(silent=True) or {}
     user_id = str(data.get("user_id") or "").strip()
     round_num = data.get("round")  # 1, 2 หรือ 3
@@ -1480,6 +1481,8 @@ def manual_checkin():
 def undo_manual_checkin():
     """ลบเช็คชื่อรอบนี้ทิ้ง (กดเช็คชื่อผิด/พลาด) — ลบเฉพาะแถวของรอบนั้นจริงๆ
     ถ้ารอบหลังเช็คชื่อไว้แล้ว หน้าจอจะยังขึ้นเขียวต่อจากการไล่ย้อนรอบหลัง (ของปกติ ไม่ใช่บั๊ก)"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
     data = request.get_json(silent=True) or {}
     user_id = str(data.get("user_id") or "").strip()
     round_num = data.get("round")
@@ -1505,8 +1508,9 @@ def undo_manual_checkin():
 @app.route("/api/reset-status", methods=["POST"])
 def reset_status():
     """รีเซ็ตสถานะคนหนึ่งให้เป็น "กลับที่นั่ง" ทันที — ใช้ตอนมีคนค้างเกินเวลานานแต่ไม่ได้อยู่จริง
-    (ลืมกดกลับที่นั่ง/ไม่อยู่หน้าจอ) เดิมต้องแก้ตรง DB มือทุกครั้ง ไม่มีรหัสแอดมินกันเหมือนหน้าตารางกะ
-    เพราะหน้าแดชบอร์ดมีปุ่มล็อก (checkinUnlocked) กันเผลอกดอยู่แล้วเหมือนปุ่มเช็คชื่อมืออื่นๆ ในหน้านี้"""
+    (ลืมกดกลับที่นั่ง/ไม่อยู่หน้าจอ)"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
     data = request.get_json(silent=True) or {}
     user_id = str(data.get("user_id") or "").strip()
     if not user_id:
