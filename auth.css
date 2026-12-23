@@ -36,7 +36,7 @@ body {
 }
 
 .card {
-  position: relative; z-index: 1;
+  position: relative; z-index: 1; overflow: hidden;
   width: min(380px, 100%);
   background: rgba(21,21,26,.78);
   backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
@@ -62,7 +62,7 @@ body {
 
 /* การ์ดเครื่องหมายถูก ขึ้นทับหน้า login ตอนเข้าสู่ระบบสำเร็จ ก่อนพาไปแดชบอร์ด */
 .success-overlay {
-  position: absolute; inset: 0;
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
   background: rgba(21,21,26,.92);
   backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
   border-radius: var(--radius);
@@ -73,13 +73,16 @@ body {
 }
 .success-overlay.show { opacity: 1; pointer-events: auto; transition: opacity .2s ease; }
 .success-overlay .check-circle {
-  width: 56px; height: 56px; border-radius: 50%;
+  width: 56px; height: 56px; min-width: 56px; min-height: 56px; max-width: 56px; max-height: 56px;
+  flex-shrink: 0;
+  border-radius: 50%;
   background: linear-gradient(135deg, var(--accent), var(--pink));
   display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
   transform: scale(0);
 }
 .success-overlay.show .check-circle { animation: checkPop .45s cubic-bezier(.34,1.56,.64,1) forwards; }
-.success-overlay .check-circle svg { width: 28px; height: 28px; display: block; }
+.success-overlay .check-circle svg { width: 28px; height: 28px; max-width: 28px; max-height: 28px; display: block; }
 .success-overlay p { margin: 0; font-size: 13.5px; color: var(--muted); font-weight: 600; }
 @keyframes checkPop { 0% { transform: scale(0); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
