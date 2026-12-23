@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เข้าสู่ระบบ — สถานะพนักงาน</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg: #0f0f14;
+    --panel: #15151a;
+    --panel3: #1d1d26;
+    --border: #2a2a35;
+    --text: #e6e6e6;
+    --muted: #9a9aa8;
+    --accent: #6366f1;
+    --accent2: #8b7bf7;
+    --pink: #ec4899;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", Tahoma, "Leelawadee UI", sans-serif;
+    background:
+      radial-gradient(circle at 10% -10%, rgba(124,58,237,.18), transparent 40%),
+      radial-gradient(circle at 100% 0%, rgba(236,72,153,.11), transparent 38%),
+      radial-gradient(circle at 50% 100%, rgba(34,211,238,.05), transparent 45%),
+      var(--bg);
+    background-attachment: fixed;
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text);
+    padding: 24px;
+  }
+  .card { width: min(380px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 32px 28px; box-shadow: 0 24px 60px rgba(0,0,0,.4); }
+  .logo { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, var(--accent), var(--pink)); display: flex; align-items: center; justify-content: center; margin: 0 auto 18px; }
+  .logo i { font-size: 22px; color: #fff; }
+  h1 { font-size: 18px; text-align: center; margin: 0 0 4px; color: #fff; }
+  .sub { font-size: 12.5px; color: var(--muted); text-align: center; margin: 0 0 24px; }
+  label { font-size: 12px; color: var(--muted); font-weight: 600; display: block; margin-bottom: 6px; }
+  .field { margin-bottom: 16px; }
+  input[type=text], input[type=password] {
+    width: 100%; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel3); color: var(--text); font-family: inherit; font-size: 14px; outline: none;
+  }
+  input:focus { border-color: var(--accent); }
+  .remember { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 20px; cursor: pointer; user-select: none; }
+  .remember input { width: 15px; height: 15px; accent-color: var(--accent); }
+  button[type=submit] {
+    width: 100%; padding: 12px; border-radius: 10px; border: none; cursor: pointer;
+    background: linear-gradient(135deg, var(--accent), #8258e5); color: #fff; font-weight: 700; font-size: 14px; font-family: inherit;
+    transition: opacity .15s ease;
+  }
+  button[type=submit]:hover { opacity: .9; }
+  button[type=submit]:disabled { opacity: .5; cursor: not-allowed; }
+  .error { background: rgba(229,115,115,.1); border: 1px solid rgba(229,115,115,.3); color: #ff9d9d; font-size: 12.5px; padding: 9px 12px; border-radius: 8px; margin-bottom: 16px; display: none; }
+  .foot { text-align: center; margin-top: 20px; font-size: 12.5px; color: var(--muted); }
+  .foot a { color: var(--accent2); text-decoration: none; font-weight: 600; }
+  .foot a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo"><i class="ti ti-clipboard-list" aria-hidden="true"></i></div>
+  <h1>เข้าสู่ระบบ</h1>
+  <p class="sub">สถานะพนักงานวันนี้</p>
+  <div class="error" id="error-box"></div>
+  <form id="login-form">
+    <div class="field">
+      <label for="username">ชื่อผู้ใช้</label>
+      <input type="text" id="username" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="password">รหัสผ่าน</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+    </div>
+    <label class="remember"><input type="checkbox" id="remember"> จดจำรหัสผ่าน (30 วัน)</label>
+    <button type="submit" id="submit-btn">เข้าสู่ระบบ</button>
+  </form>
+  <div class="foot">ยังไม่มีบัญชี? <a href="/register">สมัครสมาชิก</a></div>
+</div>
+<script>
+(async function(){
+  try{
+    const r=await fetch("/api/me");
+    if(r.ok){ const d=await r.json(); if(d.username){ location.href="/"; } }
+  }catch(e){}
+})();
+
+document.getElementById("login-form").addEventListener("submit", async (e)=>{
+  e.preventDefault();
+  const errBox=document.getElementById("error-box");
+  errBox.style.display="none";
+  const btn=document.getElementById("submit-btn");
+  btn.disabled=true; btn.textContent="กำลังเข้าสู่ระบบ...";
+  try{
+    const res=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+      username: document.getElementById("username").value.trim(),
+      password: document.getElementById("password").value,
+      remember: document.getElementById("remember").checked,
+    })});
+    const data=await res.json();
+    if(res.ok && data.ok){ location.href="/"; return; }
+    errBox.textContent=data.error||"เข้าสู่ระบบไม่สำเร็จ";
+    errBox.style.display="block";
+  }catch(e){
+    errBox.textContent="เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง";
+    errBox.style.display="block";
+  }
+  btn.disabled=false; btn.textContent="เข้าสู่ระบบ";
+});
+</script>
+</body>
+</html>

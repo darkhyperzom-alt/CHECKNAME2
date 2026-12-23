@@ -4,6 +4,7 @@ import asyncio
 import calendar
 import csv
 import io
+import secrets
 import threading
 import time
 import zlib
@@ -24,7 +25,8 @@ import requests
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import InputMessagesFilterPinned
-from flask import Flask, jsonify, send_from_directory, request, Response
+from flask import Flask, jsonify, send_from_directory, request, Response, session, redirect
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # ----- ตั้งค่า -----
 # ค่าทั้งหมดอ่านจาก environment variable เท่านั้น (ห้ามฝังค่าจริงในโค้ดที่จะขึ้น git)
@@ -39,9 +41,13 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 # ข้อมูลเดิมยังอยู่ในฐานข้อมูล แค่ไม่แสดงผล — ปรับได้โดยไม่ต้องแก้โค้ด
 ACTIVE_DAYS = int(os.environ.get("ACTIVE_DAYS", "14"))
 
-# ล็อกอินเข้าแดชบอร์ด (ถ้าไม่ตั้ง DASH_USER จะเปิดให้เข้าฟรีเหมือนเดิม)
+# ใช้ครั้งเดียวตอน init_db() เพื่อสร้างบัญชีแอดมินแรกเข้าตาราง dashboard_users
+# (เดิมเคยใช้เป็น Basic Auth ตรงๆ — เปลี่ยนมาใช้ระบบล็อกอิน/สมัครสมาชิกแทนแล้ว)
 DASH_USER = os.environ.get("DASH_USER", "")
 DASH_PASS = os.environ.get("DASH_PASS", "")
+
+# เซ็น session cookie — ถ้าไม่ตั้งไว้ จะสุ่มใหม่ทุกครั้งที่ redeploy/restart (ทุกคนหลุดล็อกอินหมด)
+SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 # รีสตาร์ทตัวเองเป็นระยะกัน Telethon ค้างเงียบๆ ไม่รับ event ใหม่โดยไม่มี error ให้เห็นเลย
 # (เจอเคสจริงที่กลุ่มเช็คชื่อค้างไปเกือบทั้งวัน) — Railway ตั้ง restartPolicyType=ON_FAILURE ไว้แล้ว
@@ -216,24 +222,34 @@ else:
     client = TelegramClient("my_session", api_id, api_hash, **_client_kwargs)
 
 app = Flask(__name__)
+app.secret_key = SECRET_KEY
+app.permanent_session_lifetime = timedelta(days=30)
 
 if CORS_ORIGINS:
     from flask_cors import CORS
     CORS(app, origins=[o.strip() for o in CORS_ORIGINS.split(",") if o.strip()])
 
+# หน้า/endpoint ที่ต้องเข้าถึงได้โดยไม่ต้องล็อกอิน (หน้าล็อกอินเอง + สมัครสมาชิก)
+_PUBLIC_PATHS = {
+    "/login", "/register", "/api/login", "/api/register",
+    "/preview", "/api/preview-status", "/api/preview-stream",
+}
+
 
 @app.before_request
 def _require_auth():
-    """ล็อกอินง่ายๆ แบบ Basic Auth — ทำงานเฉพาะเมื่อตั้ง DASH_USER/DASH_PASS ไว้เท่านั้น"""
-    if not DASH_USER:
+    """ต้องล็อกอิน (session cookie) ก่อนถึงจะใช้งานหน้า/API อื่นได้ทั้งหมด"""
+    if request.path in _PUBLIC_PATHS:
         return None
-    auth = request.authorization
-    if auth and auth.username == DASH_USER and auth.password == DASH_PASS:
+    if session.get("user_id"):
         return None
-    return Response(
-        "ต้องล็อกอินก่อนใช้งาน", 401,
-        {"WWW-Authenticate": 'Basic realm="dashboard"'},
-    )
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "กรุณาเข้าสู่ระบบก่อน"}), 401
+    return redirect("/login")
+
+
+def _require_admin_session():
+    return bool(session.get("is_admin"))
 
 
 def _admin_code_ok():
@@ -630,6 +646,30 @@ def init_db():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_status_log_username ON status_log (username)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_current_status_since ON current_status (since)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_shift_calendar_day ON shift_calendar (day)")
+
+        # บัญชีผู้ใช้แดชบอร์ด — แทนที่ Basic Auth เดิม มีระบบสมัครสมาชิก/รออนุมัติ
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS dashboard_users (
+                id SERIAL PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                display_name TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                approved_at TIMESTAMPTZ
+            )
+        """)
+        # bootstrap แอดมินคนแรกจาก DASH_USER/DASH_PASS (รันครั้งเดียว ถ้ามีอยู่แล้วจะไม่ทับ)
+        if DASH_USER and DASH_PASS:
+            cur.execute(
+                """
+                INSERT INTO dashboard_users (username, password_hash, display_name, status, is_admin)
+                VALUES (%s, %s, %s, 'approved', TRUE)
+                ON CONFLICT (username) DO NOTHING
+                """,
+                (DASH_USER, generate_password_hash(DASH_PASS), "แอดมิน"),
+            )
 
 
 def get_period_start(now, override=None):
@@ -1056,6 +1096,127 @@ def serve_shift_calendar():
     return send_from_directory(BASE_DIR, "shift_calendar.html")
 
 
+@app.route("/preview")
+def serve_preview():
+    """หน้าพรีวิวสาธารณะ ดูได้ไม่ต้องล็อกอิน แต่กดอะไรไม่ได้เลย (เบลอชื่อ/ล็อกปุ่มฝั่ง JS
+    ตามด้วย path "/preview") ใช้ไฟล์เดียวกับแดชบอร์ดจริง"""
+    return send_from_directory(BASE_DIR, "dashboard.html")
+
+
+@app.route("/login")
+def serve_login():
+    return send_from_directory(BASE_DIR, "login.html")
+
+
+@app.route("/register")
+def serve_register():
+    return send_from_directory(BASE_DIR, "register.html")
+
+
+@app.route("/api/login", methods=["POST"])
+def api_login():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    remember = bool(data.get("remember"))
+
+    with db() as cur:
+        cur.execute("SELECT * FROM dashboard_users WHERE username = %s", (username,))
+        user = cur.fetchone()
+
+    if not user or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"}), 401
+    if user["status"] != "approved":
+        return jsonify({"error": "บัญชีนี้ยังไม่ได้รับการอนุมัติ กรุณารอแอดมิน"}), 403
+
+    session.clear()
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["is_admin"] = user["is_admin"]
+    session.permanent = remember
+    return jsonify({"ok": True, "is_admin": user["is_admin"]})
+
+
+@app.route("/api/logout", methods=["POST"])
+def api_logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/register", methods=["POST"])
+def api_register():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    display_name = str(data.get("display_name") or "").strip()
+
+    if not username or not password or not display_name:
+        return jsonify({"error": "กรุณากรอกชื่อผู้ใช้ รหัสผ่าน และชื่อในที่ทำงานให้ครบ"}), 400
+
+    with db() as cur:
+        cur.execute("SELECT 1 FROM dashboard_users WHERE username = %s", (username,))
+        if cur.fetchone():
+            return jsonify({"error": "ชื่อผู้ใช้นี้มีคนใช้แล้ว"}), 409
+
+    with db(commit=True) as cur:
+        cur.execute(
+            """
+            INSERT INTO dashboard_users (username, password_hash, display_name, status, is_admin)
+            VALUES (%s, %s, %s, 'pending', FALSE)
+            """,
+            (username, generate_password_hash(password), display_name),
+        )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/me")
+def api_me():
+    return jsonify({"username": session.get("username"), "is_admin": bool(session.get("is_admin"))})
+
+
+@app.route("/api/admin/pending-users")
+def api_admin_pending_users():
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    with db() as cur:
+        cur.execute(
+            "SELECT id, username, display_name, created_at FROM dashboard_users "
+            "WHERE status = 'pending' ORDER BY created_at"
+        )
+        rows = cur.fetchall()
+    return jsonify({"users": rows})
+
+
+@app.route("/api/admin/approve-user", methods=["POST"])
+def api_admin_approve_user():
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("id")
+    with db(commit=True) as cur:
+        cur.execute(
+            "UPDATE dashboard_users SET status = 'approved', approved_at = %s "
+            "WHERE id = %s AND status = 'pending'",
+            (datetime.now(timezone.utc), user_id),
+        )
+        if cur.rowcount == 0:
+            return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/reject-user", methods=["POST"])
+def api_admin_reject_user():
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("id")
+    with db(commit=True) as cur:
+        cur.execute("DELETE FROM dashboard_users WHERE id = %s AND status = 'pending'", (user_id,))
+        if cur.rowcount == 0:
+            return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
+    return jsonify({"ok": True})
+
+
 @app.route("/api/shift-calendar", methods=["GET"])
 def get_shift_calendar():
     """ตารางกะรายวันของทั้งเดือน (D=เช้า, N=ดึก, X=หยุด) แยกตามหมวดหมู่ — เป็นตารางอ้างอิง
@@ -1363,6 +1524,7 @@ def reset_status():
 
 
 @app.route("/api/status")
+@app.route("/api/preview-status")
 def api_status():
     shift_override = request.args.get("shift")
     if shift_override not in ("เช้า", "ดึก"):
@@ -2052,6 +2214,7 @@ def snapshot_updater():
 
 
 @app.route("/api/stream")
+@app.route("/api/preview-stream")
 def api_stream():
     shift_override = request.args.get("shift")
     if shift_override not in ("เช้า", "ดึก"):
