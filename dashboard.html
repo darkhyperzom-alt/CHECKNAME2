@@ -549,6 +549,7 @@ async function loadUserManagement(){
         ${u.is_admin
           ? `<button class="reset-btn" onclick="setAdmin(${u.id},false)"><i class="ti ti-user-minus" aria-hidden="true"></i> ถอดสิทธิ์แอดมิน</button>`
           : `<button class="reset-btn" style="color:#7bdb9c;border-color:rgba(76,175,110,.4);" onclick="setAdmin(${u.id},true)"><i class="ti ti-user-shield" aria-hidden="true"></i> ตั้งเป็นแอดมิน</button>`}
+        <button class="reset-btn" style="color:#ff9d9d;border-color:rgba(229,115,115,.35);" onclick="deleteUser(${u.id})"><i class="ti ti-trash" aria-hidden="true"></i> ลบ</button>
       </div>
     `).join("") : `<div style="padding:4px 16px 14px;color:var(--muted);font-size:12.5px;">ยังไม่มีผู้ใช้ที่อนุมัติแล้ว</div>`;
 
@@ -569,6 +570,13 @@ async function rejectUser(id){
 }
 async function setAdmin(id,isAdmin){
   const res=await fetch("/api/admin/set-admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,is_admin:isAdmin})});
+  const data=await res.json();
+  if(!res.ok){ alert(data.error||"ทำรายการไม่สำเร็จ"); return; }
+  loadUserManagement();
+}
+async function deleteUser(id){
+  if(!confirm("ลบบัญชีนี้ถาวร?")) return;
+  const res=await fetch("/api/admin/delete-user",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
   const data=await res.json();
   if(!res.ok){ alert(data.error||"ทำรายการไม่สำเร็จ"); return; }
   loadUserManagement();

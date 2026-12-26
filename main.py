@@ -1205,10 +1205,12 @@ def api_register():
 
     now_bkk_str = datetime.now(BANGKOK_TZ).strftime("%H:%M น. %d/%m/%Y")
     text = (
-        "🆕 <b>มีผู้สมัครใหม่รอการอนุมัติ</b>\n\n"
-        f"👤 ชื่อในที่ทำงาน: <b>{_tg_escape_html(display_name)}</b>\n"
-        f"🔑 ชื่อผู้ใช้: <code>{_tg_escape_html(username)}</code>\n"
-        f"🕐 เวลา: {now_bkk_str}"
+        f"🆕 <b>มีผู้สมัครใหม่รอการอนุมัติ</b>\n"
+        f"{_TG_DIVIDER}\n"
+        f"👤 <b>ชื่อในที่ทำงาน</b>\n<code>{_tg_escape_html(display_name)}</code>\n\n"
+        f"🔑 <b>ชื่อผู้ใช้</b>\n<code>{_tg_escape_html(username)}</code>\n\n"
+        f"🕐 {now_bkk_str}\n"
+        f"{_TG_DIVIDER}"
     )
     keyboard = {
         "inline_keyboard": [[
@@ -1317,6 +1319,26 @@ def api_admin_set_admin():
         cur.execute(
             "UPDATE dashboard_users SET is_admin = %s WHERE id = %s AND status = 'approved'",
             (is_admin, user_id),
+        )
+        if cur.rowcount == 0:
+            return jsonify({"error": "ไม่พบผู้ใช้นี้"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/delete-user", methods=["POST"])
+def api_admin_delete_user():
+    """ลบบัญชีที่อนุมัติแล้วทิ้งถาวร (เช่น บัญชีทดสอบ/บัญชีที่ไม่ใช้แล้ว) — ลบตัวเองไม่ได้ กันหลุดออก
+    จากระบบโดยไม่มีแอดมินเหลือ (เหมือน set-admin)"""
+    if not _require_admin_session():
+        return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("id")
+    if user_id == session.get("user_id"):
+        return jsonify({"error": "ลบบัญชีตัวเองไม่ได้"}), 400
+    with db(commit=True) as cur:
+        cur.execute(
+            "DELETE FROM dashboard_users WHERE id = %s AND status = 'approved'",
+            (user_id,),
         )
         if cur.rowcount == 0:
             return jsonify({"error": "ไม่พบผู้ใช้นี้"}), 404
@@ -2301,6 +2323,9 @@ def restart_watchdog():
     os._exit(1)
 
 
+_TG_DIVIDER = "▬" * 18  # เส้นคั่นให้ข้อความแจ้งเตือนดูเป็นการ์ดชัดเจนขึ้น แทนที่จะเป็นบรรทัดเรียงแบนๆ
+
+
 def _tg_escape_html(s):
     """กัน username/display_name ที่มีอักขระ &, <, > หลุดไปทำลาย HTML formatting ของข้อความ Telegram"""
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -2470,7 +2495,10 @@ def _check_late_checkins_once():
         return
     lines = "\n".join(f"• <b>{_tg_escape_html(u)}</b> — {r}" for u, r in newly_late)
     text = (
-        f"⏰ <b>ยังไม่เช็คชื่อเกิน {LATE_CHECKIN_GRACE_MINUTES:.0f} นาที</b> ({len(newly_late)} คน)\n\n{lines}"
+        f"⏰ <b>ยังไม่เช็คชื่อเกิน {LATE_CHECKIN_GRACE_MINUTES:.0f} นาที</b> ({len(newly_late)} คน)\n"
+        f"{_TG_DIVIDER}\n"
+        f"{lines}\n"
+        f"{_TG_DIVIDER}"
     )
     notify_admin_telegram(text, parse_mode="HTML")
 
