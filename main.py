@@ -39,6 +39,13 @@ checkin_group_id = int(os.environ.get("TG_GROUP_ID_CHECKIN", "0"))
 # การเช็คชื่อ/อ่านข้อความเลย กันไม่ให้กระทบ session หลักที่ล่มง่ายอยู่แล้ว
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
 ADMIN_TG_CHAT_ID = os.environ.get("ADMIN_TG_CHAT_ID", "")
+
+# แจ้งเตือนแอดมินถ้ามีคนเช็คชื่อรอบปัจจุบันช้าเกิน LATE_CHECKIN_GRACE_MINUTES นาที (เทียบจาก announced_at)
+# เอาเฉพาะคนที่ยังมีความเคลื่อนไหวภายใน LATE_CHECKIN_ACTIVE_DAYS วัน กันแจ้งเตือนคนลาออก/หายไปนานแล้ว
+LATE_CHECKIN_GRACE_MINUTES = float(os.environ.get("LATE_CHECKIN_GRACE_MINUTES", "10"))
+LATE_CHECKIN_ACTIVE_DAYS = int(os.environ.get("LATE_CHECKIN_ACTIVE_DAYS", "10"))
+LATE_CHECKIN_POLL_INTERVAL = float(os.environ.get("LATE_CHECKIN_POLL_INTERVAL", "60"))
+
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 # คนที่ไม่มีความเคลื่อนไหวเกินกี่วัน ให้หายไปจากแดชบอร์ดเอง (คนลาออก/ย้ายทีม)
@@ -663,6 +670,18 @@ def init_db():
                 approved_at TIMESTAMPTZ
             )
         """)
+        # กันแจ้งเตือน "ยังไม่เช็คชื่อ" ซ้ำทุกรอบโพลล์ — เทียบ announced_at ของแถวนี้กับของรอบปัจจุบัน
+        # ถ้าไม่ตรงกัน (รอบใหม่ถูกประกาศแล้ว) ถือว่ายังไม่เคยแจ้งสำหรับรอบนี้ แจ้งได้อีกครั้ง
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS late_checkin_notified (
+                user_id TEXT,
+                round_label TEXT,
+                announced_at TIMESTAMPTZ,
+                notified_at TIMESTAMPTZ,
+                PRIMARY KEY (user_id, round_label)
+            )
+        """)
+
         # bootstrap แอดมินคนแรกจาก DASH_USER/DASH_PASS (รันครั้งเดียว ถ้ามีอยู่แล้วจะไม่ทับ)
         if DASH_USER and DASH_PASS:
             cur.execute(
@@ -1178,12 +1197,26 @@ def api_register():
             """
             INSERT INTO dashboard_users (username, password_hash, display_name, status, is_admin)
             VALUES (%s, %s, %s, 'pending', FALSE)
+            RETURNING id
             """,
             (username, generate_password_hash(password), display_name),
         )
-    notify_admin_telegram(
-        f"🆕 มีคนสมัครสมาชิกใหม่รอการอนุมัติ\nชื่อในที่ทำงาน: {display_name}\nชื่อผู้ใช้: {username}\nเข้าไปอนุมัติที่หน้าแดชบอร์ดได้เลย"
+        new_id = cur.fetchone()["id"]
+
+    now_bkk_str = datetime.now(BANGKOK_TZ).strftime("%H:%M น. %d/%m/%Y")
+    text = (
+        "🆕 <b>มีผู้สมัครใหม่รอการอนุมัติ</b>\n\n"
+        f"👤 ชื่อในที่ทำงาน: <b>{_tg_escape_html(display_name)}</b>\n"
+        f"🔑 ชื่อผู้ใช้: <code>{_tg_escape_html(username)}</code>\n"
+        f"🕐 เวลา: {now_bkk_str}"
     )
+    keyboard = {
+        "inline_keyboard": [[
+            {"text": "✅ อนุมัติ", "callback_data": f"approve:{new_id}"},
+            {"text": "❌ ปฏิเสธ", "callback_data": f"reject:{new_id}"},
+        ]]
+    }
+    notify_admin_telegram(text, parse_mode="HTML", reply_markup=keyboard)
     return jsonify({"ok": True})
 
 
@@ -1205,20 +1238,43 @@ def api_admin_pending_users():
     return jsonify({"users": rows})
 
 
+def approve_pending_user(user_id):
+    """ใช้ร่วมกันทั้งปุ่มในหน้าแดชบอร์ดและปุ่มกดจากข้อความ Telegram — คืน (ok, display_name)"""
+    with db(commit=True) as cur:
+        cur.execute(
+            "UPDATE dashboard_users SET status = 'approved', approved_at = %s "
+            "WHERE id = %s AND status = 'pending' "
+            "RETURNING display_name, username",
+            (datetime.now(timezone.utc), user_id),
+        )
+        row = cur.fetchone()
+    if not row:
+        return False, None
+    return True, row["display_name"] or row["username"]
+
+
+def reject_pending_user(user_id):
+    """ใช้ร่วมกันทั้งปุ่มในหน้าแดชบอร์ดและปุ่มกดจากข้อความ Telegram — คืน (ok, display_name)"""
+    with db(commit=True) as cur:
+        cur.execute(
+            "DELETE FROM dashboard_users WHERE id = %s AND status = 'pending' "
+            "RETURNING display_name, username",
+            (user_id,),
+        )
+        row = cur.fetchone()
+    if not row:
+        return False, None
+    return True, row["display_name"] or row["username"]
+
+
 @app.route("/api/admin/approve-user", methods=["POST"])
 def api_admin_approve_user():
     if not _require_admin_session():
         return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
     data = request.get_json(silent=True) or {}
-    user_id = data.get("id")
-    with db(commit=True) as cur:
-        cur.execute(
-            "UPDATE dashboard_users SET status = 'approved', approved_at = %s "
-            "WHERE id = %s AND status = 'pending'",
-            (datetime.now(timezone.utc), user_id),
-        )
-        if cur.rowcount == 0:
-            return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
+    ok, _ = approve_pending_user(data.get("id"))
+    if not ok:
+        return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
     return jsonify({"ok": True})
 
 
@@ -1227,11 +1283,9 @@ def api_admin_reject_user():
     if not _require_admin_session():
         return jsonify({"error": "ต้องเป็นแอดมิน"}), 403
     data = request.get_json(silent=True) or {}
-    user_id = data.get("id")
-    with db(commit=True) as cur:
-        cur.execute("DELETE FROM dashboard_users WHERE id = %s AND status = 'pending'", (user_id,))
-        if cur.rowcount == 0:
-            return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
+    ok, _ = reject_pending_user(data.get("id"))
+    if not ok:
+        return jsonify({"error": "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"}), 404
     return jsonify({"ok": True})
 
 
@@ -2247,47 +2301,191 @@ def restart_watchdog():
     os._exit(1)
 
 
-def dump_bot_info_loop():
-    """ใช้ครั้งเดียวตอนตั้งค่าแจ้งเตือนแอดมิน — หา username ของบอท (จาก TG_BOT_TOKEN) ลง log ก่อน
-    แล้วโพลล์ getUpdates เรื่อยๆ (long-poll) เพื่อดู chat_id ของคนที่ทักมาหาบอท เอาไปตั้งเป็น
-    ADMIN_TG_CHAT_ID ต่อ — ไม่แตะ TG_SESSION/Telethon เลย ปิดได้ด้วย DUMP_BOT_INFO=''"""
-    try:
-        me = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getMe", timeout=10).json()
-        print(f"[bot-info] บอทชื่อ @{(me.get('result') or {}).get('username')} — ไปทักบอทนี้ก่อน 1 ข้อความ")
-    except Exception as e:
-        print(f"[bot-info] getMe ไม่สำเร็จ: {e}")
-    offset = None
-    while os.environ.get("DUMP_BOT_INFO"):
-        try:
-            params = {"timeout": 25}
-            if offset is not None:
-                params["offset"] = offset
-            r = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getUpdates", params=params, timeout=30).json()
-            for upd in r.get("result", []):
-                offset = upd["update_id"] + 1
-                msg = upd.get("message") or {}
-                chat = msg.get("chat") or {}
-                frm = msg.get("from") or {}
-                print(f"[bot-info] chat_id={chat.get('id')} จาก @{frm.get('username')} ({frm.get('first_name')}): {msg.get('text')!r}")
-        except Exception as e:
-            print(f"[bot-info] getUpdates ไม่สำเร็จ: {e}")
-            time.sleep(5)
+def _tg_escape_html(s):
+    """กัน username/display_name ที่มีอักขระ &, <, > หลุดไปทำลาย HTML formatting ของข้อความ Telegram"""
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def notify_admin_telegram(text):
+def notify_admin_telegram(text, parse_mode=None, reply_markup=None):
     """ส่งข้อความแจ้งเตือนแอดมินผ่านบอทแยก (TG_BOT_TOKEN) — คนละตัวกับ TG_SESSION ที่ใช้อ่านข้อความ
     เช็คชื่อหลัก กันไม่ให้ไปเพิ่มความเสี่ยงให้ session หลักที่ล่มง่ายอยู่แล้ว เงียบๆ ถ้ายังไม่ได้ตั้งค่า
     หรือส่งไม่สำเร็จ (ไม่ให้กระทบ flow หลักที่เรียกมา เช่น การสมัครสมาชิก)"""
     if not TG_BOT_TOKEN or not ADMIN_TG_CHAT_ID:
         return
+    payload = {"chat_id": ADMIN_TG_CHAT_ID, "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        requests.post(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage", json=payload, timeout=10)
+    except Exception as e:
+        print(f"[notify-admin] ส่งแจ้งเตือน Telegram ไม่สำเร็จ: {e}")
+
+
+def _tg_answer_callback(callback_query_id, text):
+    """ตอบรับปุ่มที่กด (เลิกค้าง 'loading' ที่ปุ่ม + โชว์ toast สั้นๆ ให้เห็นผลลัพธ์)"""
     try:
         requests.post(
-            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
-            json={"chat_id": ADMIN_TG_CHAT_ID, "text": text},
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/answerCallbackQuery",
+            json={"callback_query_id": callback_query_id, "text": (text or "")[:200]},
             timeout=10,
         )
     except Exception as e:
-        print(f"[notify-admin] ส่งแจ้งเตือน Telegram ไม่สำเร็จ: {e}")
+        print(f"[tg-bot] answerCallbackQuery ไม่สำเร็จ: {e}")
+
+
+def _tg_edit_message(chat_id, message_id, text):
+    """แก้ข้อความเดิมให้โชว์ผลลัพธ์ที่กดไป + ลบปุ่มออก กันกดซ้ำ (ไม่ส่ง reply_markup เปล่าๆ จะคงปุ่มเดิมไว้)"""
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/editMessageText",
+            json={
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": []},
+            },
+            timeout=10,
+        )
+    except Exception as e:
+        print(f"[tg-bot] editMessageText ไม่สำเร็จ: {e}")
+
+
+def _handle_bot_update(upd):
+    if os.environ.get("DUMP_BOT_INFO"):
+        msg = upd.get("message") or {}
+        if msg:
+            chat = msg.get("chat") or {}
+            frm = msg.get("from") or {}
+            print(f"[bot-info] chat_id={chat.get('id')} จาก @{frm.get('username')} ({frm.get('first_name')}): {msg.get('text')!r}")
+
+    cq = upd.get("callback_query")
+    if not cq:
+        return
+    msg = cq.get("message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or "")
+    if not ADMIN_TG_CHAT_ID or chat_id != str(ADMIN_TG_CHAT_ID):
+        _tg_answer_callback(cq.get("id"), "ไม่มีสิทธิ์")
+        return
+
+    action, _, user_id_s = (cq.get("data") or "").partition(":")
+    try:
+        user_id = int(user_id_s)
+    except ValueError:
+        _tg_answer_callback(cq.get("id"), "ข้อมูลไม่ถูกต้อง")
+        return
+
+    if action == "approve":
+        ok, display = approve_pending_user(user_id)
+        result = f"✅ อนุมัติ {_tg_escape_html(display)} แล้ว" if ok else "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"
+    elif action == "reject":
+        ok, display = reject_pending_user(user_id)
+        result = f"❌ ปฏิเสธ {_tg_escape_html(display)} แล้ว" if ok else "ไม่พบคำขอนี้ (อาจถูกจัดการไปแล้ว)"
+    else:
+        return
+
+    _tg_answer_callback(cq.get("id"), re.sub("<[^>]+>", "", result))
+    original_text = msg.get("text") or ""
+    _tg_edit_message(chat_id, msg.get("message_id"), f"{original_text}\n\n{result}")
+
+
+def telegram_bot_updates_loop():
+    """ฟังบอทแจ้งเตือนแอดมินตลอด (long-poll getUpdates) — จัดการปุ่มอนุมัติ/ปฏิเสธที่กดจาก Telegram
+    โดยตรง เปิด DUMP_BOT_INFO ชั่วคราวเพิ่มได้ถ้าต้องหา chat_id ใหม่ (เช่น เปลี่ยนแอดมิน) ไม่ต้องรันคนละ
+    loop แยก เพราะ getUpdates ของบอทเดียวกันรันพร้อมกัน 2 ตัวไม่ได้ (แย่ง offset กัน)"""
+    try:
+        me = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getMe", timeout=10).json()
+        print(f"[tg-bot] บอทแจ้งเตือนแอดมิน: @{(me.get('result') or {}).get('username')}")
+    except Exception as e:
+        print(f"[tg-bot] getMe ไม่สำเร็จ: {e}")
+    offset = None
+    while True:
+        try:
+            params = {"timeout": 25, "allowed_updates": _json.dumps(["message", "callback_query"])}
+            if offset is not None:
+                params["offset"] = offset
+            r = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getUpdates", params=params, timeout=30).json()
+            for upd in r.get("result", []):
+                offset = upd["update_id"] + 1
+                try:
+                    _handle_bot_update(upd)
+                except Exception as e:
+                    print(f"[tg-bot] handle update error: {e}")
+        except Exception as e:
+            print(f"[tg-bot] getUpdates ไม่สำเร็จ: {e}")
+            time.sleep(5)
+
+
+def _check_late_checkins_once():
+    now = datetime.now(timezone.utc)
+    grace = timedelta(minutes=LATE_CHECKIN_GRACE_MINUTES)
+    active_since = now - timedelta(days=LATE_CHECKIN_ACTIVE_DAYS)
+    round_labels = get_current_shift_rounds(now)
+    round_short_names = ("รอบที่ 1", "รอบที่ 2", "รอบที่ 3")
+
+    payload = build_status_payload()
+
+    with db(commit=True) as cur:
+        cur.execute(
+            "SELECT round_label, announced_at FROM round_status WHERE round_label = ANY(%s)",
+            (list(round_labels),),
+        )
+        announced_map = {r["round_label"]: r["announced_at"] for r in cur.fetchall() if r["announced_at"]}
+
+        newly_late = []
+        for p in payload["people"]:
+            since = datetime.fromisoformat(p["since"])
+            if since < active_since:
+                continue
+            checkin = p.get("checkin")
+            if not checkin:
+                continue
+            for key, round_label, short_name in zip(("round1", "round2", "round3"), round_labels, round_short_names):
+                if checkin[key]["status"] != "red":
+                    continue
+                announced_at = announced_map.get(round_label)
+                if not announced_at or (now - announced_at) < grace:
+                    continue
+                cur.execute(
+                    "SELECT announced_at FROM late_checkin_notified WHERE user_id = %s AND round_label = %s",
+                    (p["user_id"], round_label),
+                )
+                row = cur.fetchone()
+                if row and row["announced_at"] == announced_at:
+                    continue  # แจ้งไปแล้วสำหรับรอบนี้ (ของวันนี้) ไม่ต้องแจ้งซ้ำทุกรอบโพลล์
+                newly_late.append((p["username"], short_name))
+                cur.execute(
+                    """
+                    INSERT INTO late_checkin_notified (user_id, round_label, announced_at, notified_at)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (user_id, round_label) DO UPDATE
+                        SET announced_at = EXCLUDED.announced_at, notified_at = EXCLUDED.notified_at
+                    """,
+                    (p["user_id"], round_label, announced_at, now),
+                )
+
+    if not newly_late:
+        return
+    lines = "\n".join(f"• <b>{_tg_escape_html(u)}</b> — {r}" for u, r in newly_late)
+    text = (
+        f"⏰ <b>ยังไม่เช็คชื่อเกิน {LATE_CHECKIN_GRACE_MINUTES:.0f} นาที</b> ({len(newly_late)} คน)\n\n{lines}"
+    )
+    notify_admin_telegram(text, parse_mode="HTML")
+
+
+def late_checkin_notify_loop():
+    """ทุก LATE_CHECKIN_POLL_INTERVAL วิ ไล่ดูว่ามีใครเลยเวลาเช็คชื่อรอบปัจจุบันไปเกิน
+    LATE_CHECKIN_GRACE_MINUTES นาทีแล้วยังไม่เช็ค (เฉพาะคนที่ยังมีความเคลื่อนไหวภายใน
+    LATE_CHECKIN_ACTIVE_DAYS วัน กันแจ้งเตือนคนลาออก/หายไปนานแล้ว) ส่งแจ้งเตือนแอดมิน 1 ครั้งต่อ
+    คนต่อรอบ (กันสแปมซ้ำด้วยตาราง late_checkin_notified)"""
+    while True:
+        time.sleep(LATE_CHECKIN_POLL_INTERVAL)
+        try:
+            _check_late_checkins_once()
+        except Exception as e:
+            print(f"[late-checkin-notify] error: {e}")
 
 
 def _comparison_signature(payload):
@@ -2463,10 +2661,15 @@ if __name__ == "__main__":
         watchdog_thread.start()
         print(f"ตั้งรีสตาร์ทตัวเองอัตโนมัติทุก {WATCHDOG_RESTART_HOURS} ชม. (กันบอทค้างเงียบ) — ปิดได้ด้วย WATCHDOG_RESTART_HOURS=0")
 
-    if TG_BOT_TOKEN and os.environ.get("DUMP_BOT_INFO"):
-        bot_info_thread = threading.Thread(target=dump_bot_info_loop, daemon=True)
-        bot_info_thread.start()
-        print("[bot-info] กำลังหา username ของบอทแจ้งเตือน + ฟังว่าใครทักมาบ้าง (DUMP_BOT_INFO)")
+    if TG_BOT_TOKEN:
+        tg_bot_thread = threading.Thread(target=telegram_bot_updates_loop, daemon=True)
+        tg_bot_thread.start()
+        print("[tg-bot] กำลังฟังบอทแจ้งเตือนแอดมิน (ปุ่มอนุมัติ/ปฏิเสธ) — เปิด DUMP_BOT_INFO เพิ่มได้ถ้าต้องหา chat_id ใหม่")
+
+    if TG_BOT_TOKEN and ADMIN_TG_CHAT_ID:
+        late_checkin_thread = threading.Thread(target=late_checkin_notify_loop, daemon=True)
+        late_checkin_thread.start()
+        print(f"แจ้งเตือนแอดมินถ้ามีคนไม่เช็คชื่อเกิน {LATE_CHECKIN_GRACE_MINUTES:.0f} นาที ทุก {LATE_CHECKIN_POLL_INTERVAL:.0f} วินาที")
 
     print("กำลังฟังข้อความใหม่จากกลุ่ม Telegram... (กด Ctrl+C เพื่อหยุด)")
     with client:
