@@ -1207,8 +1207,8 @@ def api_register():
     text = (
         f"🆕 <b>มีผู้สมัครใหม่รอการอนุมัติ</b>\n"
         f"{_TG_DIVIDER}\n"
-        f"👤 <b>ชื่อในที่ทำงาน</b>\n<code>{_tg_escape_html(display_name)}</code>\n\n"
-        f"🔑 <b>ชื่อผู้ใช้</b>\n<code>{_tg_escape_html(username)}</code>\n\n"
+        f"👤 ชื่อในที่ทำงาน\n<b>{_tg_escape_html(display_name)}</b>\n\n"
+        f"🔑 ชื่อผู้ใช้\n<code>{_tg_escape_html(username)}</code>\n\n"
         f"🕐 {now_bkk_str}\n"
         f"{_TG_DIVIDER}"
     )
