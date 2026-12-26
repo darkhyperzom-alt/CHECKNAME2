@@ -35,6 +35,10 @@ api_hash = os.environ.get("TG_API_HASH", "")
 session_string = os.environ.get("TG_SESSION", "")
 group_id = int(os.environ.get("TG_GROUP_ID", "0"))
 checkin_group_id = int(os.environ.get("TG_GROUP_ID_CHECKIN", "0"))
+# บอทแยกต่างหาก (ผูกกับ BotFather ไม่ใช่ TG_SESSION) ใช้ส่งแจ้งเตือนแอดมินเท่านั้น — ไม่แตะ
+# การเช็คชื่อ/อ่านข้อความเลย กันไม่ให้กระทบ session หลักที่ล่มง่ายอยู่แล้ว
+TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
+ADMIN_TG_CHAT_ID = os.environ.get("ADMIN_TG_CHAT_ID", "")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 # คนที่ไม่มีความเคลื่อนไหวเกินกี่วัน ให้หายไปจากแดชบอร์ดเอง (คนลาออก/ย้ายทีม)
@@ -1177,6 +1181,9 @@ def api_register():
             """,
             (username, generate_password_hash(password), display_name),
         )
+    notify_admin_telegram(
+        f"🆕 มีคนสมัครสมาชิกใหม่รอการอนุมัติ\nชื่อในที่ทำงาน: {display_name}\nชื่อผู้ใช้: {username}\nเข้าไปอนุมัติที่หน้าแดชบอร์ดได้เลย"
+    )
     return jsonify({"ok": True})
 
 
@@ -2240,6 +2247,49 @@ def restart_watchdog():
     os._exit(1)
 
 
+def dump_bot_info_loop():
+    """ใช้ครั้งเดียวตอนตั้งค่าแจ้งเตือนแอดมิน — หา username ของบอท (จาก TG_BOT_TOKEN) ลง log ก่อน
+    แล้วโพลล์ getUpdates เรื่อยๆ (long-poll) เพื่อดู chat_id ของคนที่ทักมาหาบอท เอาไปตั้งเป็น
+    ADMIN_TG_CHAT_ID ต่อ — ไม่แตะ TG_SESSION/Telethon เลย ปิดได้ด้วย DUMP_BOT_INFO=''"""
+    try:
+        me = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getMe", timeout=10).json()
+        print(f"[bot-info] บอทชื่อ @{(me.get('result') or {}).get('username')} — ไปทักบอทนี้ก่อน 1 ข้อความ")
+    except Exception as e:
+        print(f"[bot-info] getMe ไม่สำเร็จ: {e}")
+    offset = None
+    while os.environ.get("DUMP_BOT_INFO"):
+        try:
+            params = {"timeout": 25}
+            if offset is not None:
+                params["offset"] = offset
+            r = requests.get(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/getUpdates", params=params, timeout=30).json()
+            for upd in r.get("result", []):
+                offset = upd["update_id"] + 1
+                msg = upd.get("message") or {}
+                chat = msg.get("chat") or {}
+                frm = msg.get("from") or {}
+                print(f"[bot-info] chat_id={chat.get('id')} จาก @{frm.get('username')} ({frm.get('first_name')}): {msg.get('text')!r}")
+        except Exception as e:
+            print(f"[bot-info] getUpdates ไม่สำเร็จ: {e}")
+            time.sleep(5)
+
+
+def notify_admin_telegram(text):
+    """ส่งข้อความแจ้งเตือนแอดมินผ่านบอทแยก (TG_BOT_TOKEN) — คนละตัวกับ TG_SESSION ที่ใช้อ่านข้อความ
+    เช็คชื่อหลัก กันไม่ให้ไปเพิ่มความเสี่ยงให้ session หลักที่ล่มง่ายอยู่แล้ว เงียบๆ ถ้ายังไม่ได้ตั้งค่า
+    หรือส่งไม่สำเร็จ (ไม่ให้กระทบ flow หลักที่เรียกมา เช่น การสมัครสมาชิก)"""
+    if not TG_BOT_TOKEN or not ADMIN_TG_CHAT_ID:
+        return
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
+            json={"chat_id": ADMIN_TG_CHAT_ID, "text": text},
+            timeout=10,
+        )
+    except Exception as e:
+        print(f"[notify-admin] ส่งแจ้งเตือน Telegram ไม่สำเร็จ: {e}")
+
+
 def _comparison_signature(payload):
     """ตัด duration_seconds/total_today_seconds ออกก่อนเทียบว่า snapshot เปลี่ยนจริงไหม — สองค่านี้
     ขยับทุกวินาทีสำหรับใครก็ตามที่ออกจากที่นั่งอยู่ (เวลานับต่อ) ทั้งที่ไม่มีอะไรเปลี่ยนจริง ถ้าเทียบ
@@ -2412,6 +2462,11 @@ if __name__ == "__main__":
         watchdog_thread = threading.Thread(target=restart_watchdog, daemon=True)
         watchdog_thread.start()
         print(f"ตั้งรีสตาร์ทตัวเองอัตโนมัติทุก {WATCHDOG_RESTART_HOURS} ชม. (กันบอทค้างเงียบ) — ปิดได้ด้วย WATCHDOG_RESTART_HOURS=0")
+
+    if TG_BOT_TOKEN and os.environ.get("DUMP_BOT_INFO"):
+        bot_info_thread = threading.Thread(target=dump_bot_info_loop, daemon=True)
+        bot_info_thread.start()
+        print("[bot-info] กำลังหา username ของบอทแจ้งเตือน + ฟังว่าใครทักมาบ้าง (DUMP_BOT_INFO)")
 
     print("กำลังฟังข้อความใหม่จากกลุ่ม Telegram... (กด Ctrl+C เพื่อหยุด)")
     with client:
